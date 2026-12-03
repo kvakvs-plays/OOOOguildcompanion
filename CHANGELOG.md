@@ -13,6 +13,7 @@ turns it into Addon/Src/Changelog/ChangelogData.lua. Keep the form:
   bindings of the game list it as "Show OOOO Window" in the section AddOns,
   where you can choose another key. If Alt+O is already in use, the addon
   leaves it alone and tells you once.
+- **Sync status visible** in the status bar of the OOOO main window, if sync is in progress.
 
 ## 2026.11.11 (2026-11-23)
 
