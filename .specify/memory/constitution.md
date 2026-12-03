@@ -1,50 +1,53 @@
-# [PROJECT_NAME] Constitution
-<!-- Example: Spec Constitution, TaskFlow Constitution, etc. -->
+<!--
+Sync Impact Report
+- Version change: template → 1.0.0
+- Modified principles:
+  - [PRINCIPLE_1_NAME] → I. Forever-Only & Guild-Scoped Target
+  - [PRINCIPLE_2_NAME] → II. Lua 5.1 & Forever API Compliance
+  - [PRINCIPLE_3_NAME] → III. Untrusted Sync Input & Authority Boundaries
+  - [PRINCIPLE_4_NAME] → IV. Combat Lockdown, Taint & Performance Discipline
+  - [PRINCIPLE_5_NAME] → V. Modular Source, Typed Lua & Verified Quality
+- Added sections:
+  - Additional Constraints
+  - Development Workflow & Quality Gates
+- Removed sections: None
+- Follow-up TODOs: None
+-->
+
+# OOOOguildcompanion Constitution
 
 ## Core Principles
 
-### [PRINCIPLE_1_NAME]
-<!-- Example: I. Library-First -->
-[PRINCIPLE_1_DESCRIPTION]
-<!-- Example: Every feature starts as a standalone library; Libraries must be self-contained, independently testable, documented; Clear purpose required - no organizational-only libraries -->
+### I. Forever-Only & Guild-Scoped Target
+The addon MUST target exclusively **World of Warcraft: Forever** (patch 1.60.x, TOC `## Interface: 16001`) for the single guild **OO OO** on the EU Normal (PvE) mega-realm. Classic Era, TBC, and Retail TOC files or code paths MUST NOT be added. Guild features MUST activate only after `PLAYER_GUILD_UPDATE` or `GUILD_ROSTER_UPDATE` confirms membership in `OO OO`; characters outside the guild receive a single notice and no guild features. Features MUST NOT rely on realm name suffixes, and character names MUST NOT be split on whitespace (Forever characters have first and last names separated by a space).
 
-### [PRINCIPLE_2_NAME]
-<!-- Example: II. CLI Interface -->
-[PRINCIPLE_2_DESCRIPTION]
-<!-- Example: Every library exposes functionality via CLI; Text in/out protocol: stdin/args → stdout, errors → stderr; Support JSON + human-readable formats -->
+### II. Lua 5.1 & Forever API Compliance
+All addon code MUST remain valid Lua 5.1 with WoW additions (no `goto`, `//`, bitwise operators, `bit32`, `_ENV`, `require`, `dofile`, `loadfile`, `io`, or `os`; use the `bit` library and the shared addon namespace `local addonName, ns = ...`). Code MUST use verified Forever (Retail 12.x-architecture) APIs (`C_Spell`, `C_Item`, `C_AddOns`, `C_TradeSkillUI`, `PlaySound` with `SOUNDKIT`) and MUST NOT use removed globals, `COMBAT_LOG_EVENT_UNFILTERED`, or unverified `C_` functions. Any value that can be a Midnight secret value MUST be guarded with `issecretvalue` before comparison, branching, concatenation, or printing. Unknown events MUST be checked with `C_EventUtils.IsEventValid`.
 
-### [PRINCIPLE_3_NAME]
-<!-- Example: III. Test-First (NON-NEGOTIABLE) -->
-[PRINCIPLE_3_DESCRIPTION]
-<!-- Example: TDD mandatory: Tests written → User approved → Tests fail → Then implement; Red-Green-Refactor cycle strictly enforced -->
+### III. Untrusted Sync Input & Authority Boundaries
+Addon-to-addon communication MUST use the single registered prefix (`OOOO`) on `GUILD` and `WHISPER` channels, include a protocol version in every message, and whisper only to members shown online in the guild roster. Every message received from another guild member MUST be treated as untrusted input: validate types, ranges, and sender authority (e.g., officer rank checks against the guild roster) on receipt, and NEVER execute received text as code. Protected chat or UI actions (such as `ChatFrame_OpenChat` or `ChatEdit_ActivateChat`) MUST NOT be called programmatically.
 
-### [PRINCIPLE_4_NAME]
-<!-- Example: IV. Integration Testing -->
-[PRINCIPLE_4_DESCRIPTION]
-<!-- Example: Focus areas requiring integration tests: New library contract tests, Contract changes, Inter-service communication, Shared schemas -->
+### IV. Combat Lockdown, Taint & Performance Discipline
+Protected frame operations (show, hide, move) MUST check `InCombatLockdown()` and defer to `PLAYER_REGEN_ENABLED` when in combat. Blizzard frames MUST NOT be tainted; use `hooksecurefunc` when hooking is necessary, and name frames only when external `_G` access is required. Event handling MUST use one event frame with a handler table keyed by event name rather than `if`/`elseif` chains, prefer `RegisterUnitEvent` when units are known, avoid `OnUpdate` polling when an event exists (and throttle when required), and reuse tables (`wipe`) in hot paths.
 
-### [PRINCIPLE_5_NAME]
-<!-- Example: V. Observability, VI. Versioning & Breaking Changes, VII. Simplicity -->
-[PRINCIPLE_5_DESCRIPTION]
-<!-- Example: Text I/O ensures debuggability; Structured logging required; Or: MAJOR.MINOR.BUILD format; Or: Start simple, YAGNI principles -->
+### V. Modular Source, Typed Lua & Verified Quality
+All addon Lua source files MUST live under `Addon/Src/` and be registered in `Addon/toc_template.toc` (never edit the generated `OOOOguildcompanion.toc`). Every file MUST start with `local addonName, ns = ...`, use local-by-default declarations, 2-space indentation without tabs, lines up to 120 characters, and LuaLS type annotations (`---@class`, `---@param`, `---@return`) with doc comments on public or non-obvious functions. Pure logic MUST be separated from WoW API calls so it is testable under host Lua (`Tests/`).
 
-## [SECTION_2_NAME]
-<!-- Example: Additional Constraints, Security Requirements, Performance Standards, etc. -->
+## Additional Constraints
 
-[SECTION_2_CONTENT]
-<!-- Example: Technology stack requirements, compliance standards, deployment policies, etc. -->
+- **Saved Variables**: Declare in `toc_template.toc`, read/initialize only on `ADDON_LOADED` for this addon (never at file scope), and migrate schemas via an explicit version field without silently overwriting user data.
+- **Packaging & Release**: `scripts/release_tool.py` packages only entries listed in `COPY_DIRS` and `COPY_FILES`; any new top-level entry in `Addon/` MUST be registered there. `CHANGELOG.md` MUST preserve its structured format (`## <version> (<date>)`, `### <title>`, `**bold heading**` items) because `release_tool.py` generates `Src/Changelog/ChangelogData.lua` from it.
+- **UI Conventions**: Frames with backdrops MUST use `BackdropTemplate`, normal UI MUST NOT use `TOOLTIP` strata, and third-party libraries MUST be embedded and accessed via `LibStub` (`embeds.xml` lists only libraries in active use).
 
-## [SECTION_3_NAME]
-<!-- Example: Development Workflow, Review Process, Quality Gates, etc. -->
+## Development Workflow & Quality Gates
 
-[SECTION_3_CONTENT]
-<!-- Example: Code review requirements, testing gates, deployment approval process, etc. -->
+- **Static Analysis**: `luacheck` MUST report 0 warnings against `.luacheckrc`. New WoW API globals MUST be added to `stds.wow` in `.luacheckrc` only after verifying they exist on Forever.
+- **Host Unit Tests**: `lua Tests/run_all.lua` MUST pass before completing any feature or fix. Because host tests run on Lua 5.4 without the WoW client, every change MUST also explicitly list what requires live in-client verification (e.g., `/reload` and multi-account testing on Forever).
+- **Project Map**: `.agents/project-map.md` MUST be kept up to date when adding or moving directories or source files.
+- **Commits**: Commit messages MUST NOT include a `Co-Authored-By` line.
 
 ## Governance
-<!-- Example: Constitution supersedes all other practices; Amendments require documentation, approval, migration plan -->
 
-[GOVERNANCE_RULES]
-<!-- Example: All PRs/reviews must verify compliance; Complexity must be justified; Use [GUIDANCE_FILE] for runtime development guidance -->
+This constitution supersedes ad-hoc practices for planning, specification, and implementation within `OOOOguildcompanion`. All feature plans (`plan.md`) MUST include a Constitution Check verifying compliance with Core Principles I–V and Additional Constraints; any justified exception MUST be documented explicitly. Amendments follow semantic versioning (MAJOR for incompatible principle changes/removals, MINOR for new principles or material expansions, PATCH for clarifications) and require updating `Last Amended` and the Sync Impact Report. Runtime development guidance and verified Forever API facts live in `AGENTS.md`.
 
-**Version**: [CONSTITUTION_VERSION] | **Ratified**: [RATIFICATION_DATE] | **Last Amended**: [LAST_AMENDED_DATE]
-<!-- Example: Version: 2.1.1 | Ratified: 2025-06-13 | Last Amended: 2025-07-16 -->
+**Version**: 1.0.0 | **Ratified**: 2026-12-03 | **Last Amended**: 2026-12-03
