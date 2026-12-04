@@ -17,7 +17,7 @@ local database = {}
 ns.database = database
 
 ---Version of the saved variables layout. Raise it together with a new entry in `steps`.
-database.SCHEMA_VERSION = 4
+database.SCHEMA_VERSION = 5
 
 ---Migration steps: `steps[n]` brings layout n - 1 to layout n. A step adds what is missing and leaves
 ---the rest of the user's data alone.
@@ -50,6 +50,15 @@ local steps = {
     end
     if type(db.global.gamble.noticed) ~= "table" then
       db.global.gamble.noticed = {}
+    end
+  end,
+  -- Version 5 adds local post timestamps for guild advertisements (Ads/Ads.lua)
+  [5] = function(db)
+    if type(db.global.ads) ~= "table" then
+      db.global.ads = { posted = {} }
+    end
+    if type(db.global.ads.posted) ~= "table" then
+      db.global.ads.posted = {}
     end
   end,
 }

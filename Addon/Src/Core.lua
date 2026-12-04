@@ -18,6 +18,18 @@ local addonName, ns = ...
 ---@field watch string Nicknames and keywords that the user watches, separated by commas, as typed
 ---@field notifyOnLogin boolean true: a notice after login when an unread mention waits
 
+---@class OOOOAdsPanelPosition
+---@field edge "LEFT"|"RIGHT"|"TOP"|"BOTTOM"|nil Screen edge the floating panel is snapped to
+---@field x number|nil Left offset in UIParent coordinates
+---@field y number|nil Bottom offset in UIParent coordinates
+
+---@class OOOOAdsProfileSettings
+---@field panelEnabled boolean|nil nil: rank default (true for officers, false for members); boolean: user override
+---@field panel OOOOAdsPanelPosition Persisted floating panel dock and position
+
+---@class OOOOGlobalAdsStore
+---@field posted table<string, table<string, integer>> messageId -> { partyRaid = serverTime, general = serverTime }
+
 ---@class OOOOProfile
 ---@field general OOOOGeneralSettings
 ---@field emoji OOOOEmojiSettings
@@ -25,6 +37,7 @@ local addonName, ns = ...
 ---@field mentions OOOOMentionSettings
 ---@field window OOOOMainWindowSettings
 ---@field changelog OOOOChangelogSettings
+---@field ads OOOOAdsProfileSettings
 
 ---@class OOOOGlobalSettings
 ---@field changelogSeen string|nil The addon version whose "What's new" window the user has opened
@@ -35,6 +48,7 @@ local addonName, ns = ...
 ---@field sync OOOOSyncData|nil The shared database; created by the migration to layout 2 (Database.lua)
 ---@field mentions OOOOMentionStore|nil The list of mentions; created by the migration to layout 3
 ---@field gamble OOOOGambleStore|nil The state of the gambling feature; created by the migration to layout 4
+---@field ads OOOOGlobalAdsStore|nil Local post timestamps for guild ads; created by the migration to layout 5
 ---@field debugTable boolean|nil true in the developer mode (`/oooo sync debug on`): the table `debug`, the
 ---Sync page of the settings, and its send settings; off when absent
 ---@field defaultKeySet boolean|nil true when the account's key bindings got the default key of the addon window
@@ -97,6 +111,11 @@ local addonName, ns = ...
 ---@field teamChat OOOOTeamChat
 ---@field teamRoster OOOOTeamRoster
 ---@field teamRosterTab OOOOTeamRosterTab
+---@field adData OOOOAdData
+---@field ads OOOOAdsModule
+---@field adsPanelLayout OOOOAdsPanelLayout
+---@field adsTab OOOOAdsTab
+---@field adsPanel OOOOAdsPanel
 ---@field professionProbe OOOOProfessionProbe
 ---@field professionScan OOOOProfessionScanModule
 ---@field professionRecipes OOOOProfessionRecipes
@@ -142,6 +161,10 @@ local defaults = {
       height = 540,
     },
     changelog = {},
+    ads = {
+      panelEnabled = nil,
+      panel = {},
+    },
   },
 }
 
@@ -244,7 +267,9 @@ function addon:OnEnable()
     -- Before the session: the clerk of an officer must hear the alias requests that the session brings
     ns.teams.Start()
     ns.teamClerk.Start()
+    ns.ads.Start()
     ns.syncSession.Start()
+    ns.adsPanel.Start()
   end
   ns.guildState:Start()
   -- Alt+O for the addon window, on the first login only

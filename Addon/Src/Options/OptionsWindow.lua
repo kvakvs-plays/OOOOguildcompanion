@@ -211,6 +211,25 @@ local function buildGeneralTab()
           end
         end,
       },
+      adsHeader = {
+        type = "header",
+        order = 30,
+        name = "Guild Ads",
+      },
+      adsPanelEnabled = {
+        type = "toggle",
+        order = 31,
+        width = "full",
+        name = "Show floating advertisement panel",
+        desc = "Shows a compact floating panel with one-click buttons to post active guild advertisements. "
+          .. "On by default for officers, off by default for members. Also toggled with /oooo ads.",
+        get = function()
+          return ns.adsPanel:IsEnabled()
+        end,
+        set = function(_, value)
+          ns.adsPanel:SetEnabled(value)
+        end,
+      },
     },
   }
 end

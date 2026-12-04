@@ -75,5 +75,11 @@ Src\Teams\TeamChat.lua
 Src\Teams\TeamRoster.lua
 Src\Teams\TeamRosterTab.lua
 
+Src\Ads\AdData.lua
+Src\Ads\Ads.lua
+Src\Ads\AdsPanelLayout.lua
+Src\Ads\AdsTab.lua
+Src\Ads\AdsPanel.lua
+
 Src\Changelog\ChangelogData.lua
 Src\Changelog\ChangelogWindow.lua

@@ -92,6 +92,8 @@ session.HELLO_SEND_LIMIT = 60
 ---Table name -> how the status line of the window calls it; another table is called by its name
 session.TABLE_TITLES = {
   addon = "addon versions",
+  ads = "guild ads",
+  ads_trade = "trade ad timers",
   character = "characters",
   gamble = "gambling",
   gamble_player = "bets",

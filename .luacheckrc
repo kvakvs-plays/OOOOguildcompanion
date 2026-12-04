@@ -29,8 +29,8 @@ stds.wow = { read_globals = {
   "strcmputf8i", "strlenutf8",
   "GetBindingAction", "GetBindingKey", "GetCurrentBindingSet", "SaveBindings", "SetBinding",
   "CreateFrame", "DEFAULT_CHAT_FRAME", "Enum", "GameFontDisable", "GameFontHighlight", "GameFontNormalLarge", "GameTooltip", "GetBuildInfo", "GetGuildInfo",
-  "GetGuildRosterInfo", "GetGuildRosterShowOffline", "GetLocale", "GetNumGuildMembers", "GetServerTime", "GetTime", "hooksecurefunc",
-  "InCombatLockdown", "IsInGuild", "IsInInstance", "IsInRaid", "IsResting", "issecretvalue", "LE_EXPANSION_LEVEL_CURRENT", "LibStub", "PlaySound", "RAID_CLASS_COLORS",
+  "GetGuildRosterInfo", "GetGuildRosterShowOffline", "GetChannelList", "GetLocale", "GetNumGuildMembers", "GetServerTime", "GetTime", "hooksecurefunc",
+  "InCombatLockdown", "IsInGroup", "IsInGuild", "IsInInstance", "IsInRaid", "IsResting", "issecretvalue", "LE_EXPANSION_LEVEL_CURRENT", "LibStub", "PlaySound", "RAID_CLASS_COLORS",
   "SOUNDKIT", "strsplit", "strtrim", "tContains", "tinsert", "UIParent", "UnitClass", "UnitExists",
   "UnitFullName", "UnitGUID", "UnitLevel", "UnitName", "wipe",
 } }
