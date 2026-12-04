@@ -5,6 +5,24 @@ turns it into Addon/Src/Changelog/ChangelogData.lua. Keep the form:
 "## <version> (<date>)", "### <section>", and items that start with a
 **bold heading** followed by the explanation. `Backticks` mark commands. -->
 
+## 2026.12.1 (2026-12-04)
+
+### Guild Ads
+
+- **Synchronized guild advertisement messages.** Officers can add, edit,
+  hide, and delete recruitment messages in the new crown-prefixed "Ads" tab
+  of the addon window (`/oooo`), choosing which channels each message is
+  meant for (Party/Raid, General, Trade). Updates sync automatically to all
+  guild members, with only officer accounts allowed to edit or serve them.
+- **Compact floating posting panel.** Active messages appear as a compact
+  floating panel with one-click, color-coded buttons per configured channel
+  showing either "post" or the time since the last post, with full message
+  previews in the tooltip and screen-edge snapping via a narrow drag bar.
+  Party/Raid and General timers are tracked locally per player, while Trade
+  timers sync across the guild per message. The panel is on by default for
+  officers and off for regular members; toggle it in the General tab of the
+  settings (`/oooo opt`) or with `/oooo ads`.
+
 ## 2026.11.12 (2026-11-24)
 
 ### Addon Window
