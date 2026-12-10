@@ -34,8 +34,10 @@ API_BASE = "https://foreverdb.net/api/v1"
 USER_AGENT = "OOOOguildcompanion-recipe-importer/1.0"
 PAGE_LIMIT = 100
 DEFAULT_MIN_SKILL = 100
-# Standard plan: 60 requests/minute. 1.1 s between requests stays safely under the limit.
+# Free tier: 5,000 requests/day. 1.1 s between requests stays safely under limits;
+# with limit=100, all 9 professions (~2,100 recipes) take only ~25-30 requests total.
 REQUEST_DELAY_SECONDS = 1.1
+DEFAULT_MAX_REQUESTS = 60
 MAX_RETRIES = 4
 
 # The 9 professions that have recipes (matches ProfessionScan.lua RECIPE_PROFESSIONS)
@@ -69,7 +71,10 @@ def read_api_key() -> str:
     return key
 
 
-def api_get(path: str, params: Dict[str, Any], api_key: str) -> Dict[str, Any]:
+def api_get(path: str, params: Dict[str, Any], api_key: str, budget: List[int]) -> Dict[str, Any]:
+    if budget[0] <= 0:
+        sys.exit("Stopped: reached --max-requests safety limit.")
+    budget[0] -= 1
     query = urllib.parse.urlencode(params)
     url = f"{API_BASE}{path}?{query}" if query else f"{API_BASE}{path}"
     req = urllib.request.Request(
@@ -132,9 +137,16 @@ def extract_recipe_id(recipe: Dict[str, Any]) -> Optional[int]:
 
 
 def extract_required_skill(recipe: Dict[str, Any]) -> Optional[int]:
+    learned_from = recipe.get("learnedFrom")
+    if isinstance(learned_from, dict):
+        sources = learned_from.get("sources")
+        if isinstance(sources, dict):
+            learn_at = sources.get("learnAtSkill")
+            if isinstance(learn_at, int) and learn_at > 0:
+                return learn_at
     skill = recipe.get("skill")
     if isinstance(skill, dict):
-        # ForeverDB documents skill.orange (and yellow/green/gray); orange is the learn/minimum skill
+        # ForeverDB documents skill.orange (and yellow/green/grey); orange is the learn/minimum skill
         for field in ("orange", "required", "min", "learn", "yellow"):
             value = skill.get(field)
             if isinstance(value, int) and value > 0:
@@ -149,14 +161,14 @@ def extract_required_skill(recipe: Dict[str, Any]) -> Optional[int]:
 
 
 def fetch_profession_skills(
-    slug: str, api_key: str, min_skill: int, delay: float
+    slug: str, api_key: str, min_skill: int, delay: float, budget: List[int]
 ) -> Tuple[Dict[int, int], int, Optional[str]]:
     skills: Dict[int, int] = {}
     offset = 0
     seen = 0
     build: Optional[str] = None
     while True:
-        payload = api_get(f"/professions/{slug}", {"limit": PAGE_LIMIT, "offset": offset}, api_key)
+        payload = api_get(f"/professions/{slug}", {"limit": PAGE_LIMIT, "offset": offset}, api_key, budget)
         meta = payload.get("meta")
         if isinstance(meta, dict) and isinstance(meta.get("build"), str):
             build = meta["build"]
@@ -217,13 +229,15 @@ def write_lua(skills: Dict[int, int], min_skill: int, build: Optional[str]) -> N
 def main() -> None:
     parser = argparse.ArgumentParser(description="Import WoW: Forever recipe skill requirements from ForeverDB.")
     parser.add_argument("--min-skill", type=int, default=DEFAULT_MIN_SKILL, help="Minimum skill level to store (default: 100)")
-    parser.add_argument("--delay", type=float, default=REQUEST_DELAY_SECONDS, help="Seconds between API requests (default: 1.1)")
+    parser.add_argument("--delay", type=float, default=REQUEST_DELAY_SECONDS, help="Seconds between API requests (default: 2.0)")
+    parser.add_argument("--max-requests", type=int, default=DEFAULT_MAX_REQUESTS, help="Hard cap on total API requests (default: 60)")
     parser.add_argument("--inspect", action="store_true", help="Fetch 1 alchemy recipe and print its JSON structure")
     args = parser.parse_args()
 
     api_key = read_api_key()
+    budget = [args.max_requests]
     if args.inspect:
-        payload = api_get("/professions/alchemy", {"limit": 1, "offset": 0}, api_key)
+        payload = api_get("/professions/alchemy", {"limit": 1, "offset": 0}, api_key, budget)
         recipes, total = extract_recipes_and_total(payload)
         print("meta:", json.dumps(payload.get("meta"), indent=2))
         print("total:", total)
@@ -239,7 +253,7 @@ def main() -> None:
     for index, slug in enumerate(PROFESSION_SLUGS):
         if index > 0:
             time.sleep(args.delay)
-        prof_skills, seen, prof_build = fetch_profession_skills(slug, api_key, args.min_skill, args.delay)
+        prof_skills, seen, prof_build = fetch_profession_skills(slug, api_key, args.min_skill, args.delay, budget)
         build = build or prof_build
         total_seen += seen
         for recipe_id, req in prof_skills.items():
@@ -247,8 +261,9 @@ def main() -> None:
                 all_skills[recipe_id] = req
         print(f"{slug}: {seen} recipes scanned, {len(prof_skills)} with skill >= {args.min_skill}")
 
+    used_requests = args.max_requests - budget[0]
     write_lua(all_skills, args.min_skill, build)
-    print(f"Wrote {len(all_skills)} recipes (out of {total_seen} scanned) to {OUTPUT_FILE}")
+    print(f"Wrote {len(all_skills)} recipes (out of {total_seen} scanned) to {OUTPUT_FILE} using {used_requests} API requests")
 
 
 if __name__ == "__main__":
