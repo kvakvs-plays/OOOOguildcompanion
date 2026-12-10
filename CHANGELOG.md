@@ -5,6 +5,25 @@ turns it into Addon/Src/Changelog/ChangelogData.lua. Keep the form:
 "## <version> (<date>)", "### <section>", and items that start with a
 **bold heading** followed by the explanation. `Backticks` mark commands. -->
 
+## 2026.12.2 (2026-12-10)
+
+### Guild Professions
+
+- **See who can learn a recipe.** In the Recipes tab of the addon window
+  (`/oooo`), selecting a recipe now shows a "Players who do not have this
+  recipe" list below "Known by". It lists guild members who have that
+  profession, have scanned their recipes, do not know the recipe yet, and
+  have a high enough skill level to learn or use it (using WoW: Forever
+  recipe skill requirements from ForeverDB.net).
+
+### Guild Ads
+
+- **Overdue button blink reminder.** Out of combat, when an available Trade
+  or General chat button on the floating ads panel has not been posted for
+  over 20 minutes, it gently pulses to white and back to its channel color.
+  Only one button blinks at a time, preferring Trade over General when
+  available.
+
 ## 2026.12.1 (2026-12-04)
 
 ### Guild Ads
