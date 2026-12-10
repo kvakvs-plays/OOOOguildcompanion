@@ -14,6 +14,7 @@ local addonName, ns = ...
 ---@field names { Name: (fun(self: any, itemId: integer): string|nil), Prepare: fun(self: any, itemIds: integer[]) }
 ---The name loader
 ---@field isOnline fun(name: string): boolean Whether the roster shows a member online
+---@field recipeSkills table<integer, integer>|nil Optional recipe id -> minimum required skill level
 
 ---@class OOOOProfessionRow One row of the result list
 ---@field id integer Recipe id
@@ -37,8 +38,10 @@ local addonName, ns = ...
 ---@field itemId integer|nil
 ---@field count integer How many items one craft makes
 ---@field professionId integer|nil
+---@field requiredSkill integer|nil Minimum skill level to learn/use the recipe, when known
 ---@field reagents { itemId: integer, count: integer, name: string|nil }[]
 ---@field crafters OOOOProfessionCrafter[] Online first, then by name
+---@field nonCrafters OOOOProfessionCrafter[] Members with the profession who do not know it but meet the skill level
 
 ---@class OOOOProfessionSearchModule
 local search = {}
@@ -83,6 +86,7 @@ end
 ---@field facts fun(recipeId: integer): OOOORecipeFacts|nil
 ---@field names { Name: (fun(self: any, itemId: integer): string|nil), Prepare: fun(self: any, itemIds: integer[]) }
 ---@field isOnline fun(name: string): boolean
+---@field recipeSkills table<integer, integer>|nil Recipe id -> minimum required skill level
 ---@field crafters table<integer, table<string, boolean>>|nil Recipe id -> set of record keys; nil while closed
 ---@field keyRecipes table<string, integer[]> Record key -> the recipe ids that it has in the index
 ---@field recipeLower table<integer, string|false> Recipe id -> name in lower case; false: no known recipe
@@ -100,6 +104,7 @@ function search.new(parts)
     facts = parts.facts,
     names = parts.names,
     isOnline = parts.isOnline,
+    recipeSkills = parts.recipeSkills,
     keyRecipes = {},
     recipeLower = {},
     itemLower = {},
@@ -262,6 +267,17 @@ function Model:HasMaterial(recipeId, needle)
   return false
 end
 
+---Sorts members online first, then by character name.
+---@param left OOOOProfessionCrafter
+---@param right OOOOProfessionCrafter
+---@return boolean
+local function crafterBefore(left, right)
+  if left.online ~= right.online then
+    return left.online
+  end
+  return left.name < right.name
+end
+
 ---Lists the members of a recipe from the keys of its records.
 ---@param recipeId integer
 ---@return OOOOProfessionCrafter[] crafters Online first, then by name
@@ -279,13 +295,38 @@ function Model:Crafters(recipeId)
       end
     end
   end
-  table.sort(crafters, function(left, right)
-    if left.online ~= right.online then
-      return left.online
-    end
-    return left.name < right.name
-  end)
+  table.sort(crafters, crafterBefore)
   return crafters, professionId
+end
+
+---Lists the members who have the profession of a recipe, have scanned their recipes, do not know the
+---recipe, and have a high enough skill level to learn or use it.
+---@param recipeId integer
+---@param professionId integer|nil
+---@param requiredSkill integer|nil Minimum skill level; nil means any skill level
+---@return OOOOProfessionCrafter[] nonCrafters Online first, then by name
+function Model:NonCrafters(recipeId, professionId, requiredSkill)
+  local nonCrafters = {}
+  if not professionId then
+    return nonCrafters
+  end
+  local known = self.crafters and self.crafters[recipeId] or {}
+  local minLevel = requiredSkill or 1
+  for key, payload in self.sync:Iterate(TABLE) do
+    local name, id = data.parseKey(key)
+    -- Members without a scanned recipe list (r == nil) are excluded because we do not know their recipes
+    if name and id == professionId and not known[key] and type(payload) == "table" and payload.r ~= nil
+      and payload.l >= minLevel then
+      nonCrafters[#nonCrafters + 1] = {
+        name = name,
+        online = self.isOnline(name) == true,
+        level = payload.l,
+        max = payload.m,
+      }
+    end
+  end
+  table.sort(nonCrafters, crafterBefore)
+  return nonCrafters
 end
 
 ---Searches the recipes that at least one member knows. A text is a plain substring, without regard to
@@ -330,13 +371,16 @@ function Model:Search(recipeText, materialText)
   return rows, #matches
 end
 
----Returns what the detail part shows for one recipe: the reagents with their names and counts, and all
----members who know it with their skill level.
+---Returns what the detail part shows for one recipe: the reagents with their names and counts, all
+---members who know it with their skill level, and members with the profession who do not know it yet
+---but have the required skill level.
 ---@param recipeId integer
 ---@return OOOOProfessionDetail
 function Model:Detail(recipeId)
   local facts = self.facts(recipeId)
   local crafters, professionId = self:Crafters(recipeId)
+  local requiredSkill = self.recipeSkills and self.recipeSkills[recipeId] or nil
+  local nonCrafters = self:NonCrafters(recipeId, professionId, requiredSkill)
   local reagents = {}
   for index, reagent in ipairs(facts and facts.reagents or {}) do
     reagents[index] = { itemId = reagent.itemId, count = reagent.count, name = self.names:Name(reagent.itemId) }
@@ -348,7 +392,9 @@ function Model:Detail(recipeId)
     itemId = facts and facts.itemId,
     count = facts and facts.count or 1,
     professionId = professionId,
+    requiredSkill = requiredSkill,
     reagents = reagents,
     crafters = crafters,
+    nonCrafters = nonCrafters,
   }
 end

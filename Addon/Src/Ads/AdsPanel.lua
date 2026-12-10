@@ -12,16 +12,21 @@ local addonName, ns = ...
 ---@field label table WoW FontString
 ---@field id string Message id
 ---@field channel "partyRaid"|"general"|"trade"
+---@field enabled boolean Whether the channel is currently available
+---@field elapsed number|nil Seconds since last post, or nil when never posted
 
 ---@class OOOOAdsPanel
 ---@field frame table|nil Root BackdropTemplate frame, created lazily
 ---@field dragBar table|nil Narrow drag handle frame
 ---@field buttons table[] Pooled Button frames
 ---@field activeButtons OOOOAdsPanelButtonEntry[] Currently displayed buttons
+---@field blinkEntry OOOOAdsPanelButtonEntry|nil Currently blinking button entry, at most one
+---@field blinkTime number Elapsed seconds in the active blink cycle
+---@field blinkAccum number Accumulator for throttling the blink OnUpdate
 ---@field ticker table|nil Active 1s C_Timer.NewTicker while shown
 ---@field eventFrame table|nil Single event frame for channel/group/viewport updates
 ---@field started boolean true once `Start` has registered callbacks and events
-local panel = { buttons = {}, activeButtons = {}, started = false }
+local panel = { buttons = {}, activeButtons = {}, blinkTime = 0, blinkAccum = 0, started = false }
 ns.adsPanel = panel
 
 local data = ns.adData
@@ -33,6 +38,8 @@ local BUTTON_WIDTH = 46
 local BUTTON_HEIGHT = 20
 local BUTTON_GAP = 3
 local ROW_GAP = 3
+---Throttle interval (~30 fps) for the blink OnUpdate, which only runs while a button is blinking
+local BLINK_UPDATE_INTERVAL = 0.033
 
 local BACKDROP = {
   bgFile = "Interface\\Buttons\\WHITE8x8",
@@ -157,24 +164,91 @@ local function channelDisplayName(channel)
   return CHANNEL_LABELS[channel] or channel
 end
 
----Applies visual styling to a channel button for its enabled/hovered state.
+---Applies visual styling to a channel button for its enabled/hovered/blink state.
 ---@param btn table
 ---@param label table
 ---@param channel "partyRaid"|"general"|"trade"
 ---@param enabled boolean
 ---@param hovered boolean
-local function styleButton(btn, label, channel, enabled, hovered)
+---@param blinkFactor number? Blend toward white in `[0, 1]` for the active blink pulse
+local function styleButton(btn, label, channel, enabled, hovered, blinkFactor)
   local c = channelColor(channel)
   if enabled then
-    local bgAlpha = hovered and 0.55 or 0.32
-    btn:SetBackdropColor(c[1], c[2], c[3], bgAlpha)
-    btn:SetBackdropBorderColor(c[1], c[2], c[3], 0.90)
+    local factor = blinkFactor or 0
+    local r, g, b = layout.blendToWhite(c[1], c[2], c[3], factor)
+    local baseBgAlpha = hovered and 0.55 or 0.32
+    local bgAlpha = baseBgAlpha + (0.85 - baseBgAlpha) * factor
+    local borderAlpha = 0.90 + (1.0 - 0.90) * factor
+    btn:SetBackdropColor(r, g, b, bgAlpha)
+    btn:SetBackdropBorderColor(r, g, b, borderAlpha)
     label:SetTextColor(1, 1, 1, 1)
   else
     btn:SetBackdropColor(c[1] * 0.35, c[2] * 0.35, c[3] * 0.35, 0.22)
     btn:SetBackdropBorderColor(0.35, 0.35, 0.35, 0.45)
     label:SetTextColor(0.50, 0.50, 0.50, 0.90)
   end
+end
+
+---Throttled OnUpdate handler that animates the currently blinking button; detached when idle.
+---@param _frame table
+---@param elapsed number
+local function onBlinkUpdate(_frame, elapsed)
+  panel.blinkTime = panel.blinkTime + elapsed
+  panel.blinkAccum = panel.blinkAccum + elapsed
+  if panel.blinkAccum < BLINK_UPDATE_INTERVAL then
+    return
+  end
+  panel.blinkAccum = 0
+  local entry = panel.blinkEntry
+  if not entry then
+    panel:StopBlink()
+    return
+  end
+  local factor = layout.blinkFactor(panel.blinkTime)
+  styleButton(entry.button, entry.label, entry.channel, entry.enabled == true, entry.button.ooooHovered == true, factor)
+end
+
+---Stops any active blink animation, detaches OnUpdate, and restores the button's normal color.
+function panel:StopBlink()
+  if self.frame then
+    self.frame:SetScript("OnUpdate", nil)
+  end
+  local entry = self.blinkEntry
+  self.blinkEntry = nil
+  self.blinkTime = 0
+  self.blinkAccum = 0
+  if entry then
+    styleButton(entry.button, entry.label, entry.channel, entry.enabled == true, entry.button.ooooHovered == true, 0)
+  end
+end
+
+---Selects at most one overdue Trade or General button to blink out of combat (preferring Trade).
+function panel:UpdateBlink()
+  if not (self.frame and self.frame:IsShown()) then
+    self:StopBlink()
+    return
+  end
+  local target = layout.selectBlinkTarget(self.activeButtons, InCombatLockdown() == true)
+  if target == self.blinkEntry then
+    return
+  end
+  local previous = self.blinkEntry
+  self.blinkEntry = target
+  if previous then
+    styleButton(previous.button, previous.label, previous.channel, previous.enabled == true,
+      previous.button.ooooHovered == true, 0)
+  end
+  if not target then
+    self.frame:SetScript("OnUpdate", nil)
+    self.blinkTime = 0
+    self.blinkAccum = 0
+    return
+  end
+  self.blinkTime = 0
+  self.blinkAccum = 0
+  styleButton(target.button, target.label, target.channel, target.enabled == true,
+    target.button.ooooHovered == true, 0)
+  self.frame:SetScript("OnUpdate", onBlinkUpdate)
 end
 
 ---Starts the 1s timer ticker if not already running.
@@ -320,7 +394,9 @@ function panel:AcquireButton(index)
   btn:SetScript("OnEnter", function(selfBtn)
     selfBtn.ooooHovered = true
     if selfBtn.ooooChannel then
-      styleButton(selfBtn, selfBtn.ooooLabel, selfBtn.ooooChannel, selfBtn:IsEnabled(), true)
+      local factor = (panel.blinkEntry and panel.blinkEntry.button == selfBtn)
+        and layout.blinkFactor(panel.blinkTime) or 0
+      styleButton(selfBtn, selfBtn.ooooLabel, selfBtn.ooooChannel, selfBtn:IsEnabled(), true, factor)
     end
     local model = ns.ads.current
     local msg = model and selfBtn.ooooId and model:Get(selfBtn.ooooId)
@@ -340,7 +416,9 @@ function panel:AcquireButton(index)
   btn:SetScript("OnLeave", function(selfBtn)
     selfBtn.ooooHovered = false
     if selfBtn.ooooChannel then
-      styleButton(selfBtn, selfBtn.ooooLabel, selfBtn.ooooChannel, selfBtn:IsEnabled(), false)
+      local factor = (panel.blinkEntry and panel.blinkEntry.button == selfBtn)
+        and layout.blinkFactor(panel.blinkTime) or 0
+      styleButton(selfBtn, selfBtn.ooooLabel, selfBtn.ooooChannel, selfBtn:IsEnabled(), false, factor)
     end
     GameTooltip:Hide()
   end)
@@ -370,7 +448,7 @@ function panel:Post(id, channel)
   return true
 end
 
----Updates the elapsed-time text on all visible channel buttons.
+---Updates the elapsed-time text on all visible channel buttons and re-evaluates blinking.
 function panel:UpdateTimers()
   local model = ns.ads.current
   if not (model and self.frame and self.frame:IsShown()) then
@@ -380,8 +458,10 @@ function panel:UpdateTimers()
   for _, entry in ipairs(self.activeButtons) do
     local last = model:LastPosted(entry.id, entry.channel)
     local elapsed = last and (now - last) or nil
+    entry.elapsed = elapsed
     entry.label:SetText(layout.formatElapsed(elapsed))
   end
+  self:UpdateBlink()
 end
 
 ---Updates enabled/disabled visual state on all visible channel buttons based on current chat availability.
@@ -396,9 +476,12 @@ function panel:UpdateAvailability()
   }
   for _, entry in ipairs(self.activeButtons) do
     local enabled = available[entry.channel] == true
+    entry.enabled = enabled
     entry.button:SetEnabled(enabled)
-    styleButton(entry.button, entry.label, entry.channel, enabled, entry.button.ooooHovered == true)
+    local factor = (entry == self.blinkEntry) and layout.blinkFactor(self.blinkTime) or 0
+    styleButton(entry.button, entry.label, entry.channel, enabled, entry.button.ooooHovered == true, factor)
   end
+  self:UpdateBlink()
 end
 
 ---Rebuilds rows, positions the drag bar on the smaller side, updates availability/timers, and shows or hides.
@@ -406,6 +489,7 @@ function panel:Refresh()
   local model = ns.ads.current
   local postable = (ns.guildState:IsInGuild() and self:IsEnabled() and model) and model:Postable() or nil
   if not postable or #postable == 0 then
+    self:StopBlink()
     if self.frame then
       self.frame:Hide()
     end
@@ -453,6 +537,7 @@ function panel:Refresh()
   local originX = PADDING + (side == "LEFT" and DRAG_BAR or 0)
   local originY = PADDING + (side == "TOP" and DRAG_BAR or 0)
 
+  self:StopBlink()
   wipe(self.activeButtons)
   local btnIndex = 0
   for rowIndex, msg in ipairs(postable) do
@@ -475,6 +560,8 @@ function panel:Refresh()
           label = label,
           id = msg.id,
           channel = ch,
+          enabled = false,
+          elapsed = nil,
         }
       end
     end
@@ -506,6 +593,12 @@ local eventHandlers = {
   end,
   DISPLAY_SIZE_CHANGED = function()
     panel:ApplyPosition()
+  end,
+  PLAYER_REGEN_DISABLED = function()
+    panel:UpdateBlink()
+  end,
+  PLAYER_REGEN_ENABLED = function()
+    panel:UpdateBlink()
   end,
 }
 

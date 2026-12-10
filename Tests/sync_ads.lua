@@ -403,4 +403,67 @@ do
   T.eq(officerAds:LastPosted(id1, "general"), nil, "PruneLocalTimers clears deleted message local timer")
 end
 
+-- 7. Blink selection and color interpolation (AdsPanelLayout.lua)
+do
+  local ns = {}
+  T.load("Addon/Src/Ads/AdsPanelLayout.lua", ns)
+  local layout = ns.adsPanelLayout
+
+  local function approx(actual, expected, msg)
+    T.ok(math.abs(actual - expected) < 1e-6, msg .. " (got " .. tostring(actual) .. ", expected " .. expected .. ")")
+  end
+
+  -- blinkFactor: 0 -> 1 over 0.2s, 1 -> 0 over 0.8s, repeating every 1.0s
+  approx(layout.blinkFactor(0), 0, "blinkFactor at 0s is 0")
+  approx(layout.blinkFactor(0.1), 0.5, "blinkFactor at 0.1s is 0.5")
+  approx(layout.blinkFactor(0.2), 1.0, "blinkFactor at 0.2s peaks at 1.0")
+  approx(layout.blinkFactor(0.6), 0.5, "blinkFactor at 0.6s is halfway back (0.5)")
+  approx(layout.blinkFactor(1.0), 0, "blinkFactor wraps at 1.0s")
+  approx(layout.blinkFactor(2.2), 1.0, "blinkFactor repeats across cycles")
+  approx(layout.blinkFactor(-1), 0, "blinkFactor clamps negative time to 0")
+
+  -- blendToWhite
+  local r0, g0, b0 = layout.blendToWhite(0.2, 0.4, 0.8, 0)
+  approx(r0, 0.2, "blendToWhite 0 preserves r")
+  approx(g0, 0.4, "blendToWhite 0 preserves g")
+  approx(b0, 0.8, "blendToWhite 0 preserves b")
+  local r1, g1, b1 = layout.blendToWhite(0.2, 0.4, 0.8, 1)
+  approx(r1, 1.0, "blendToWhite 1 reaches white r")
+  approx(g1, 1.0, "blendToWhite 1 reaches white g")
+  approx(b1, 1.0, "blendToWhite 1 reaches white b")
+  local rh, gh, bh = layout.blendToWhite(0.2, 0.6, 0.4, 0.5)
+  approx(rh, 0.6, "blendToWhite 0.5 midpoints r")
+  approx(gh, 0.8, "blendToWhite 0.5 midpoints g")
+  approx(bh, 0.7, "blendToWhite 0.5 midpoints b")
+
+  -- selectBlinkTarget: combat suppresses blinking
+  local pr = { id = "1", channel = "partyRaid", enabled = true, elapsed = 5000 }
+  local genOld = { id = "1", channel = "general", enabled = true, elapsed = 3000 }
+  local tradeOver = { id = "1", channel = "trade", enabled = true, elapsed = 1201 }
+  T.eq(layout.selectBlinkTarget({ pr, genOld, tradeOver }, true), nil, "never blinks in combat")
+
+  -- Prefers trade over general even if general is older
+  T.eq(layout.selectBlinkTarget({ pr, genOld, tradeOver }, false), tradeOver,
+    "prefers available overdue trade over general")
+
+  -- Falls back to general when trade is unavailable or <= 20 min
+  local tradeDisabled = { id = "1", channel = "trade", enabled = false, elapsed = 5000 }
+  local tradeFresh = { id = "2", channel = "trade", enabled = true, elapsed = 1200 }
+  T.eq(layout.selectBlinkTarget({ pr, genOld, tradeDisabled, tradeFresh }, false), genOld,
+    "falls back to general when trade is unavailable or not over 20m")
+
+  -- Never blinks partyRaid alone
+  T.eq(layout.selectBlinkTarget({ pr }, false), nil, "partyRaid never blinks")
+
+  -- Never-posted (nil elapsed) qualifies and beats numeric elapsed within same channel
+  local tradeNever = { id = "2", channel = "trade", enabled = true, elapsed = nil }
+  T.eq(layout.selectBlinkTarget({ tradeOver, tradeNever }, false), tradeNever,
+    "never-posted trade qualifies and is preferred over numeric elapsed")
+
+  -- Among multiple overdue entries of same channel, picks the most overdue (single blinking button)
+  local genOlder = { id = "2", channel = "general", enabled = true, elapsed = 4000 }
+  T.eq(layout.selectBlinkTarget({ genOld, genOlder }, false), genOlder,
+    "picks the most overdue general button")
+end
+
 T.finish()

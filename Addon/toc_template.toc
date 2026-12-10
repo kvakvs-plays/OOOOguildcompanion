@@ -55,6 +55,7 @@ Src\Professions\ProfessionData.lua
 Src\Professions\ProfessionProbe.lua
 Src\Professions\ProfessionScan.lua
 Src\Professions\ProfessionRecipes.lua
+Src\Professions\ProfessionRecipeSkills.lua
 Src\Professions\ProfessionNames.lua
 Src\Professions\ProfessionSearch.lua
 Src\Professions\ProfessionSearchTab.lua

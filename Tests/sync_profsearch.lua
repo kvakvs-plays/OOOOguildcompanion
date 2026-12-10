@@ -28,6 +28,12 @@ local ITEMS = {
   [14256] = "Felcloth", [2447] = "Peacebloom", [765] = "Silverleaf", [6217] = "Copper Rod",
 }
 
+---Recipe id -> minimum skill level required to learn or use it
+local SKILLS = {
+  [18445] = 300,
+  [18560] = 250,
+}
+
 ---Makes a replica with a search model on stubs.
 ---@param net Fakenet
 ---@param name string
@@ -58,6 +64,7 @@ local function withSearch(net, name)
     isOnline = function(member)
       return world.online[member] == true
     end,
+    recipeSkills = SKILLS,
   })
   return replica, model, world
 end
@@ -144,18 +151,44 @@ do
   T.eq(idsOf(model:Search("77777", "")), {}, "a recipe id that the client does not know is found by no text")
   T.eq(idsOf(model:Search("#7", "")), {}, "also not by its shown form")
   T.eq(model:Detail(77777), { id = 77777, name = "#77777", count = 1, professionId = 333, reagents = {},
-    crafters = { { name = "Nota Scam", online = false, level = 120, max = 150 } } },
+    crafters = { { name = "Nota Scam", online = false, level = 120, max = 150 } }, nonCrafters = {} },
     "its detail has the id as name and no reagents")
 
   -- Detail
   T.eq(model:Detail(18445), { id = 18445, name = "Mooncloth Bag", icon = 2, itemId = 14155, count = 1,
-    professionId = 197,
+    professionId = 197, requiredSkill = 300,
     reagents = { { itemId = 14048, count = 4, name = "Bolt of Runecloth" },
       { itemId = 14342, count = 1, name = "Mooncloth" } },
     crafters = { { name = "Other One", online = true, level = 250, max = 300 },
       { name = "Abe First", online = false, level = 290, max = 300 },
-      { name = "Nota Scam", online = false, level = 300, max = 300 } } },
+      { name = "Nota Scam", online = false, level = 300, max = 300 } },
+    nonCrafters = {} },
     "the detail has the reagents with their names and the members with their levels, online first")
+
+  -- Players who do not have the recipe, filtered by required skill and excluding unscanned members
+  foreign(a, "Low Skill:197", 200, { 3757 }, 10)
+  foreign(a, "High Skill:197", 300, { 3757 }, 11)
+  foreign(a, "Unscanned Tailor:197", 300, {}, 12)
+  world.online["High Skill"] = true
+  -- Mooncloth Bag (18445) requires 300: High Skill (300, scanned) qualifies; Low Skill (200) and Unscanned do not
+  T.eq(model:Detail(18445).nonCrafters, {
+    { name = "High Skill", online = true, level = 300, max = 300 },
+  }, "only scanned members meeting the required skill level appear in nonCrafters")
+  -- Mooncloth (18560) requires 250: Other One (250, online), High Skill (300, online), Abe First (290, offline)
+  T.eq(model:Detail(18560).nonCrafters, {
+    { name = "High Skill", online = true, level = 300, max = 300 },
+    { name = "Other One", online = true, level = 250, max = 300 },
+    { name = "Abe First", online = false, level = 290, max = 300 },
+  }, "nonCrafters are sorted online first, then by name")
+  -- Woolen Bag (3757) has no entry in SKILLS (<100): every scanned Tailor without it qualifies (Abe First)
+  T.eq(model:Detail(3757).nonCrafters, {
+    { name = "Abe First", online = false, level = 290, max = 300 },
+  }, "a recipe without a stored required skill includes any scanned member of that profession")
+  -- Clean up the three extra records so later assertions in this block keep their exact counts
+  a.sync:Sweep("profession", function(key)
+    return key:find("^Low Skill:") ~= nil or key:find("^High Skill:") ~= nil or key:find("^Unscanned Tailor:") ~= nil
+  end)
+  world.online["High Skill"] = nil
 
   -- The names of all reagents are prepared
   local items

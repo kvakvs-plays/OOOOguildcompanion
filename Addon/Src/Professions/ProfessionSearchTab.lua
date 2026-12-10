@@ -333,8 +333,31 @@ local function addHeading(scroll, text)
   scroll:AddChild(heading)
 end
 
+---Adds a member list (online first, capped at `DETAIL_MEMBERS`) to the detail part.
+---@param scroll table
+---@param list OOOOProfessionCrafter[]
+---@param emptyText string Shown when `list` is empty
+local function addMemberList(scroll, list, emptyText)
+  local lines = {}
+  for index = 1, math.min(#list, DETAIL_MEMBERS) do
+    local member = list[index]
+    lines[#lines + 1] = (member.online and ONLINE_COLOR or OFFLINE_COLOR) .. plain(member.name) .. "  "
+      .. "skill:" .. member.level .. (member.online and "  (online)" or "") .. "|r"
+  end
+  if #list > DETAIL_MEMBERS then
+    lines[#lines + 1] = OFFLINE_COLOR .. "+" .. (#list - DETAIL_MEMBERS) .. " more|r"
+  elseif #list == 0 then
+    lines[#lines + 1] = OFFLINE_COLOR .. emptyText .. "|r"
+  end
+  local members = AceGUI:Create("Label")
+  members:SetFullWidth(true)
+  members:SetFontObject(GameFontHighlight)
+  members:SetText(table.concat(lines, "\n"))
+  scroll:AddChild(members)
+end
+
 ---Shows the detail of the selected recipe: its icon and its name as a link, its materials as icons with
----counts, and the members who know it.
+---counts, the members who know it, and the members who do not know it yet but meet its skill level.
 function tab:UpdateDetail()
   local scroll = self.detail
   self:HideTooltip()
@@ -351,6 +374,9 @@ function tab:UpdateDetail()
     local detail = self.model:Detail(recipeId)
     local link = linkOf(recipeId, detail.itemId)
     local info = ns.professionRecipes.ProfessionName(detail.professionId)
+    if detail.requiredSkill then
+      info = info .. (info ~= "" and " (" .. detail.requiredSkill .. ")" or ("skill " .. detail.requiredSkill))
+    end
     if detail.count > 1 then
       info = info .. (info ~= "" and ", " or "") .. "makes " .. detail.count
     end
@@ -375,22 +401,10 @@ function tab:UpdateDetail()
     end
 
     addHeading(scroll, "Known by")
-    local lines = {}
-    for index = 1, math.min(#detail.crafters, DETAIL_MEMBERS) do
-      local crafter = detail.crafters[index]
-      lines[#lines + 1] = (crafter.online and ONLINE_COLOR or OFFLINE_COLOR) .. plain(crafter.name) .. "  "
-        .. "skill:" .. crafter.level .. (crafter.online and "  (online)" or "") .. "|r"
-    end
-    if #detail.crafters > DETAIL_MEMBERS then
-      lines[#lines + 1] = OFFLINE_COLOR .. "+" .. (#detail.crafters - DETAIL_MEMBERS) .. " more|r"
-    elseif #detail.crafters == 0 then
-      lines[#lines + 1] = OFFLINE_COLOR .. "nobody any more|r"
-    end
-    local members = AceGUI:Create("Label")
-    members:SetFullWidth(true)
-    members:SetFontObject(GameFontHighlight)
-    members:SetText(table.concat(lines, "\n"))
-    scroll:AddChild(members)
+    addMemberList(scroll, detail.crafters, "nobody any more")
+
+    addHeading(scroll, "Players who do not have this recipe")
+    addMemberList(scroll, detail.nonCrafters, "nobody")
   end
   scroll:ResumeLayout()
   scroll:DoLayout()
@@ -463,6 +477,7 @@ function tab:CreateModel()
     isOnline = function(name)
       return ns.guildState:IsOnline(name) == true
     end,
+    recipeSkills = ns.professionRecipeSkills,
   })
   self.model = model
   model.onChanged = function()
