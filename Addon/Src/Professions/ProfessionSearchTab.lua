@@ -322,6 +322,64 @@ local function addReagent(scroll, reagent)
   scroll:AddChild(icon)
 end
 
+---Creates one exact search per material, in recipe order, with the total needed for one craft.
+---@param api table Auctionator.API.v1
+---@param manager table Auctionator.Shopping.ListManager
+---@param detail OOOOProfessionDetail
+---@return string listName
+local function createShoppingList(api, manager, detail)
+  local terms, byName = {}, {}
+  for _, reagent in ipairs(detail.reagents) do
+    local name = reagent.name
+    local term = byName[name]
+    if not term then
+      term = { searchString = name, isExact = true, quantity = 0 }
+      terms[#terms + 1] = term
+      byName[name] = term
+    end
+    term.quantity = term.quantity + reagent.count
+  end
+  local searches = {}
+  for index, term in ipairs(terms) do
+    searches[index] = api.ConvertToSearchString(addonName, term)
+  end
+  -- CreateShoppingList replaces a list of the same name, including any edits the player made.
+  local listName = manager:GetUnusedName(detail.name)
+  api.CreateShoppingList(addonName, listName, searches)
+  return listName
+end
+
+---Offers the materials to Auctionator only when its shopping lists are ready.
+---@param scroll table
+---@param detail OOOOProfessionDetail
+local function addShoppingButton(scroll, detail)
+  local auctionator = _G.Auctionator
+  local api = auctionator and auctionator.API and auctionator.API.v1
+  local manager = auctionator and auctionator.Shopping and auctionator.Shopping.ListManager
+  if not api or type(api.ConvertToSearchString) ~= "function" or type(api.CreateShoppingList) ~= "function"
+    or not manager or type(manager.GetUnusedName) ~= "function" then
+    return
+  end
+
+  local button = AceGUI:Create("Button")
+  button:SetFullWidth(true)
+  button:SetText("Shopping list")
+  setTooltip(button, nil, nil, "Add to auctionator shopping lists")
+  scroll:AddChild(button)
+  -- OnNamesChanged rebuilds the detail when the remaining material names arrive.
+  for _, reagent in ipairs(detail.reagents) do
+    if not reagent.name then
+      button:SetDisabled(true)
+      return
+    end
+  end
+  button:SetCallback("OnClick", function()
+    local ok, listName = pcall(createShoppingList, api, manager, detail)
+    ns.mainWindow:SetStatus(ok and ("Created Auctionator shopping list: " .. listName)
+      or "Could not create the Auctionator shopping list.")
+  end)
+end
+
 ---Adds a heading to the detail part.
 ---@param scroll table
 ---@param text string
@@ -398,6 +456,7 @@ function tab:UpdateDetail()
       for _, reagent in ipairs(detail.reagents) do
         addReagent(scroll, reagent)
       end
+      addShoppingButton(scroll, detail)
     end
 
     addHeading(scroll, "Known by")
