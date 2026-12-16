@@ -5,6 +5,16 @@ turns it into Addon/Src/Changelog/ChangelogData.lua. Keep the form:
 "## <version> (<date>)", "### <section>", and items that start with a
 **bold heading** followed by the explanation. `Backticks` mark commands. -->
 
+## 2026.12.3 (2026-12-16)
+
+### Guild Professions
+
+- **Create an Auctionator shopping list.** If you have Auctionator enabled,
+  select a recipe in the Recipes tab (`/oooo`) and click "Shopping list"
+  below the materials. The new list includes the quantities needed for one
+  craft. If a list already has the recipe's name, Auctionator adds a number
+  to the new list's name and keeps the original intact.
+
 ## 2026.12.2 (2026-12-10)
 
 ### Guild Professions
