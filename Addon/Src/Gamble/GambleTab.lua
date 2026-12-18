@@ -829,7 +829,7 @@ end
 ---@param onClick fun(widget: table) Called with the AceGUI Button
 ---@return table button AceGUI Button
 local function makeButton(text, width, onClick)
-  local button = AceGUI:Create("Button")
+  local button = AceGUI:Create("OOOOButton")
   button:SetText(text)
   button:SetUserData("width", width)
   button:SetCallback("OnClick", function(widget)
@@ -1096,14 +1096,14 @@ function tab:BuildOpen(scroll, detail)
   end
 
   local buttons = addLine(scroll)
-  local place = AceGUI:Create("Button")
+  local place = AceGUI:Create("OOOOButton")
   place:SetText("Place bet")
   place:SetUserData("width", BUTTON_WIDTH)
   place:SetCallback("OnClick", function()
     tab:PlaceBet()
   end)
   buttons:AddChild(place)
-  local takeBack = AceGUI:Create("Button")
+  local takeBack = AceGUI:Create("OOOOButton")
   takeBack:SetText("Take back")
   takeBack:SetUserData("width", BUTTON_WIDTH)
   takeBack:SetCallback("OnClick", function()

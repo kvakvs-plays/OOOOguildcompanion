@@ -63,7 +63,7 @@ tab.detail = scroll
 local function shoppingButton()
   tab:UpdateDetail()
   for _, widget in ipairs(scroll.children) do
-    if widget.type == "Button" and widget.text == "Shopping list" then
+    if widget.type == "OOOOButton" and widget.text == "Shopping list" then
       return widget
     end
   end

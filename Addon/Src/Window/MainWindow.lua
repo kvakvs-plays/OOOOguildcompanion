@@ -47,6 +47,14 @@ local MIN_WIDTH, MIN_HEIGHT = 760, 420
 ---Space between two parts of the layouts below
 local GAP = 8
 
+-- Other addons can leave icons on pooled AceGUI buttons. Use the stock constructor directly so
+-- we never acquire a shared Button. AceGUI uses widget.type to choose the pool on release.
+AceGUI:RegisterWidgetType("OOOOButton", function()
+  local button = AceGUI.WidgetRegistry.Button()
+  button.type = "OOOOButton"
+  return button
+end, 1)
+
 --------------------------------------------------------------------------------
 -- Layouts
 --------------------------------------------------------------------------------

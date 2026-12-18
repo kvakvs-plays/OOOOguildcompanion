@@ -127,7 +127,7 @@ end
 ---@param onClick fun()
 ---@param width number?
 local function addButton(container, text, onClick, width)
-  local button = AceGUI:Create("Button")
+  local button = AceGUI:Create("OOOOButton")
   button:SetText(text)
   if width then
     button:SetWidth(width)

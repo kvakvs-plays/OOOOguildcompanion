@@ -361,7 +361,7 @@ local function addShoppingButton(scroll, detail)
     return
   end
 
-  local button = AceGUI:Create("Button")
+  local button = AceGUI:Create("OOOOButton")
   button:SetFullWidth(true)
   button:SetText("Shopping list")
   setTooltip(button, nil, nil, "Add to auctionator shopping lists")

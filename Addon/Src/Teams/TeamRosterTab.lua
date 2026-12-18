@@ -165,7 +165,7 @@ end
 ---@param text string
 ---@param onClick fun()
 local function addButton(container, text, onClick)
-  local button = AceGUI:Create("Button")
+  local button = AceGUI:Create("OOOOButton")
   button:SetText(text)
   button:SetWidth(BUTTON_WIDTH)
   button:SetCallback("OnClick", function()
