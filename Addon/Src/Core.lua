@@ -28,7 +28,9 @@ local addonName, ns = ...
 ---@field panel OOOOAdsPanelPosition Persisted floating panel dock and position
 
 ---@class OOOOGlobalAdsStore
----@field posted table<string, table<string, integer>> messageId -> { partyRaid = serverTime, general = serverTime }
+---@field posted table<string, table<string, integer>> Message id -> local post timestamps by channel
+---@field personal table<string, OOOOAdPayload> Account-wide personal advertisement messages
+---@field nextPersonalId integer Next unused personal advertisement id
 
 ---@class OOOOProfile
 ---@field general OOOOGeneralSettings
@@ -48,7 +50,7 @@ local addonName, ns = ...
 ---@field sync OOOOSyncData|nil The shared database; created by the migration to layout 2 (Database.lua)
 ---@field mentions OOOOMentionStore|nil The list of mentions; created by the migration to layout 3
 ---@field gamble OOOOGambleStore|nil The state of the gambling feature; created by the migration to layout 4
----@field ads OOOOGlobalAdsStore|nil Local post timestamps for guild ads; created by the migration to layout 5
+---@field ads OOOOGlobalAdsStore|nil Personal ads and local post timestamps; created by migrations to layouts 5 and 6
 ---@field debugTable boolean|nil true in the developer mode (`/oooo sync debug on`): the table `debug`, the
 ---Sync page of the settings, and its send settings; off when absent
 ---@field defaultKeySet boolean|nil true when the account's key bindings got the default key of the addon window

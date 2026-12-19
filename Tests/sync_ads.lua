@@ -1,6 +1,6 @@
 -- Host test of Addon/Src/Ads/AdData.lua and Addon/Src/Ads/Ads.lua: schema validation, officer CRUD,
 -- non-officer write refusals, officer-authoritative sync over fakenet, active/postable queries,
--- layout helpers, and dual-scope post timers.
+-- layout helpers, account-wide personal ads, and post timer isolation.
 local T = dofile("Tests/harness.lua")
 local Fakenet = dofile("Tests/fakenet.lua")
 local Replica = dofile("Tests/fixtures/replica.lua")(T)
@@ -18,10 +18,9 @@ local function makeReplica(net, name, rankIndex)
   local r = Replica.new(net, name, { random = random, rankIndex = rankIndex })
   T.load("Addon/Src/Ads/AdData.lua", r.ns)
   T.load("Addon/Src/Ads/Ads.lua", r.ns)
-  local localStore = { posted = {} }
+  r.ns.guildState.state = "in"
   local model = r.ns.ads.new({
     sync = r.sync,
-    localStore = localStore,
     now = function()
       return math.floor(net:Now())
     end,
@@ -132,6 +131,11 @@ do
   T.eq(officerAds:Get(id1).partyRaid, true, "updated partyRaid flag")
   T.eq(officerAds:Get(id1).trade, false, "updated trade flag")
 
+  T.eq(officerAds:Update(id1, { text = "Updated active ad", general = true }), true, "omit active on update")
+  T.eq(officerAds:Get(id1).active, true, "omitting active keeps an active ad visible")
+  T.eq(officerAds:Update(id2, { text = "Updated draft" }), true, "omit active on draft update")
+  T.eq(officerAds:Get(id2).active, false, "omitting active keeps a hidden ad hidden")
+
   -- SetActive
   T.eq(officerAds:SetActive(id2, true), true, "officer activates message 2")
   T.eq(officerAds:Get(id2).active, true, "message 2 is now active")
@@ -201,6 +205,21 @@ do
   net:Advance(100)
   T.eq(adsOnline:Get(id1).text, "<OO OO> Raid spots open!", "online member receives officer ad via live push")
   T.eq(adsB:Get(id1).text, "<OO OO> Raid spots open!", "second officer receives ad")
+
+  -- The Ads tab saves the whole draft through Update, even when only Active changed.
+  local draft = adsA:Get(id1)
+  draft.active = false
+  T.eq(adsA:Update(id1, draft), true, "officer saves an unchecked Active box")
+  T.eq(adsA:Get(id1), draft, "saving hides the ad without changing its text or channels")
+  net:Advance(100)
+  T.eq(adsB:Get(id1).active, false, "second officer sees the hidden ad")
+  T.eq(adsOnline:Get(id1).active, false, "member receives the hidden state")
+  T.eq(adsOnline:Postable(), {}, "hidden ad disappears from the member's posting panel")
+
+  draft.active = true
+  T.eq(adsA:Update(id1, draft), true, "officer reactivates the ad through Save")
+  net:Advance(100)
+  T.eq(adsOnline:Postable(), { draft }, "reactivated ad returns to the member's posting panel")
 
   -- Concurrent edits by two officers: different messages + same message sequential overwrite
   local id2 = adsB:Create({ text = "<OO OO> Dungeons!", partyRaid = true, active = true })
@@ -464,6 +483,75 @@ do
   local genOlder = { id = "2", channel = "general", enabled = true, elapsed = 4000 }
   T.eq(layout.selectBlinkTarget({ genOld, genOlder }, false), genOlder,
     "picks the most overdue general button")
+end
+
+-- 8. Personal ads and all their timers stay on the account, even for an officer posting to Trade.
+do
+  local net = Fakenet.new({ random = random })
+  local officer, guild = makeReplica(net, "Guild Officer", OFFICER_RANK)
+  local member, ads = makeReplica(net, "Guild Member", MEMBER_RANK)
+  officer:Login()
+  member:Login()
+  net:Advance(100)
+  local shared = guild:Create({ text = "Guild recruiting", general = true })
+  net:Advance(100)
+  local guildAd = ads:Get(shared)
+  local adVersion, tradeVersion = member:Version("ads"), member:Version("ads_trade")
+  local refreshes = 0
+  ads.onPersonalChanged = function()
+    refreshes = refreshes + 1
+  end
+
+  member.ns.guildState.state = "outside"
+  T.eq({ ads:CreatePersonal({ text = "No guild" }) }, { nil, "not in guild" }, "requires guild membership")
+  member.ns.guildState.state = "in"
+  T.eq({ ads:CreatePersonal({ text = "  " }) }, { nil, "empty" }, "personal ad validates text")
+  local id = ads:CreatePersonal({ text = "  My crafts  ", partyRaid = true, general = true, trade = true })
+  T.ok(id and not member.ns.adData.isId(id), "member creates an id outside the guild key space")
+  local mine = ads:Get(id)
+  T.eq(mine.personal, true, "personal scope is explicit")
+  T.eq(mine.text, "My crafts", "personal text is trimmed")
+  T.eq(ads:List(true, true), { mine }, "member editor can list only personal ads")
+  T.eq(ads:Postable(), { guildAd, mine }, "panel includes guild and personal ads")
+  T.eq(ads:Active("trade"), { mine }, "personal channel filtering")
+  T.eq({ ads:Update(shared, mine) }, { nil, "not an officer" }, "draft cannot grant guild editing permission")
+  T.eq({ ads:Update(id, { text = string.rep("x", 256) }) }, { nil, "too long" }, "rejects long personal edit")
+  T.eq(refreshes, 1, "only successful creation refreshes the panel")
+
+  local now = math.floor(net:Now())
+  for _, channel in ipairs(member.ns.adData.CHANNELS) do
+    T.eq(ads:RecordPost(id, channel, now), true, "personal post to " .. channel)
+  end
+  ads:PruneLocalTimers()
+  local alt = member.ns.ads.new({ sync = member.sync, localStore = ads.localStore })
+  T.eq(alt:Get(id), mine, "another character on the same account has the personal ad")
+  for _, channel in ipairs(member.ns.adData.CHANNELS) do
+    T.eq(alt:LastPosted(id, channel), now, "account keeps the personal timer for " .. channel)
+  end
+  T.eq(ads:Update(id, { text = "My edited ad", active = false, trade = true }), true, "member hides personal ad")
+  T.eq(alt:Get(id).text, "My edited ad", "personal edits persist")
+  T.eq(ads:Postable(), { guildAd }, "hidden personal ad leaves guild ad visible")
+  T.eq(ads:SetActive(id, true), true, "member reactivates personal ad")
+  T.eq(ads:Get(id).personal, true, "visibility changes keep the ad personal")
+  net:Advance(100)
+  T.eq(guild:Get(id), nil, "officer did not receive member's personal ad")
+  T.eq(guild:LastPosted(id, "trade"), nil, "officer did not receive member's Trade timestamp")
+
+  local ownId = guild:CreatePersonal({ text = "Officer private", trade = true })
+  T.eq(guild:RecordPost(ownId, "trade", now + 1), true, "officer also posts personal ads locally")
+  net:Advance(100)
+  T.eq(ads:Get(id).text, "My edited ad", "each account keeps its own text")
+  T.eq(ads:LastPosted(id, "trade"), now, "each account keeps its own timer")
+  T.eq(ads:Count(true), 2, "officer's personal ad never reaches member")
+  T.eq(ads:Delete(id), true, "member deletes personal ad")
+  T.eq(alt:Get(id), nil, "personal delete persists")
+  T.eq(alt.localStore.posted[id], nil, "personal delete removes all its timers")
+  T.eq(guild:Get(ownId).text, "Officer private", "delete leaves the other account alone")
+  T.eq(refreshes, 4, "create, update, reactivation and deletion refresh the panel")
+  for _, replica in ipairs({ member, officer }) do
+    T.eq(replica:Version("ads"), adVersion, "personal changes never modify synchronized ads")
+    T.eq(replica:Version("ads_trade"), tradeVersion, "personal posts never modify synchronized Trade timers")
+  end
 end
 
 T.finish()

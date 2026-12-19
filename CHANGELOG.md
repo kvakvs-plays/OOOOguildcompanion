@@ -5,6 +5,28 @@ turns it into Addon/Src/Changelog/ChangelogData.lua. Keep the form:
 "## <version> (<date>)", "### <section>", and items that start with a
 **bold heading** followed by the explanation. `Backticks` mark commands. -->
 
+## 2026.12.4 (2026-12-19)
+
+### Guild Ads
+
+- **Create personal ads.** All guild members can open the Ads tab in
+  `/oooo` and click "+ New personal". Your characters on this account share
+  these ads and their posting timers, including Trade. Neither syncs with
+  the guild. Click a posting button to send the message to chat.
+  Officers can still use "+ New message" to create a shared guild ad.
+- **Tell personal and guild ads apart.** Personal ads and their posting
+  buttons are sky blue. Guild ads use brown and gold. Each button shows
+  the channel initial alongside the timer. Use `/oooo ads` to show or hide
+  the posting panel.
+- **Hiding an ad now works.** Clear "Active" and click "Save" to remove
+  the ad's posting buttons. Check it again and save to bring them back.
+  The panel also updates when another officer hides or restores a guild ad.
+
+### Addon Window
+
+- **Fixed stray button icons.** Buttons in the addon window no longer
+  pick up icons left behind by other addons.
+
 ## 2026.12.3 (2026-12-16)
 
 ### Guild Professions

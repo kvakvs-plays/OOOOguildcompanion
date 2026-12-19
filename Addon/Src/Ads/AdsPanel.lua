@@ -1,6 +1,6 @@
 local addonName, ns = ...
 
--- Compact floating posting panel for active guild advertisements (Ads/AdData.lua, Ads/Ads.lua,
+-- Compact floating posting panel for active guild and personal advertisements (Ads/AdData.lua, Ads/Ads.lua,
 -- Ads/AdsPanelLayout.lua). Available to all `<OO OO>` members: enabled by default for officers
 -- (ranks 1-2), disabled by default for regular members, toggled in Options or via `/oooo ads`.
 --
@@ -12,6 +12,7 @@ local addonName, ns = ...
 ---@field label table WoW FontString
 ---@field id string Message id
 ---@field channel "partyRaid"|"general"|"trade"
+---@field prefix string Channel initial, updated when the group changes
 ---@field enabled boolean Whether the channel is currently available
 ---@field elapsed number|nil Seconds since last post, or nil when never posted
 
@@ -26,6 +27,7 @@ local addonName, ns = ...
 ---@field ticker table|nil Active 1s C_Timer.NewTicker while shown
 ---@field eventFrame table|nil Single event frame for channel/group/viewport updates
 ---@field started boolean true once `Start` has registered callbacks and events
+---@field refreshPending boolean? One rebuild is queued for the next frame
 local panel = { buttons = {}, activeButtons = {}, blinkTime = 0, blinkAccum = 0, started = false }
 ns.adsPanel = panel
 
@@ -53,11 +55,16 @@ local CHANNEL_LABELS = {
   trade = "Trade",
 }
 
-local CHANNEL_COLORS = {
-  party = { 0.40, 0.55, 0.95 },
-  raid = { 0.95, 0.48, 0.15 },
-  general = { 0.95, 0.72, 0.52 },
+local GUILD_COLORS = {
+  partyRaid = { 0.72, 0.49, 0.22 },
+  general = { 0.86, 0.64, 0.30 },
   trade = { 0.95, 0.80, 0.30 },
+}
+
+local PERSONAL_COLORS = {
+  partyRaid = { 0.35, 0.68, 0.92 },
+  general = { 0.45, 0.78, 1.00 },
+  trade = { 0.60, 0.85, 1.00 },
 }
 
 ---Escapes `|` so arbitrary message text displays safely in tooltips.
@@ -140,14 +147,13 @@ local function resolveChannel(channel)
   return nil, nil
 end
 
----Returns the RGB color table for a channel button (Party blue vs. Raid orange for `partyRaid`).
+---Returns a channel shade within the personal sky blue or guild brown/yellow palette.
 ---@param channel "partyRaid"|"general"|"trade"
+---@param personal boolean
 ---@return number[] rgb
-local function channelColor(channel)
-  if channel == "partyRaid" then
-    return IsInRaid() and CHANNEL_COLORS.raid or CHANNEL_COLORS.party
-  end
-  return CHANNEL_COLORS[channel] or CHANNEL_COLORS.general
+local function channelColor(channel, personal)
+  local colors = personal and PERSONAL_COLORS or GUILD_COLORS
+  return colors[channel] or colors.general
 end
 
 ---Returns the human-readable channel title for tooltips.
@@ -172,7 +178,7 @@ end
 ---@param hovered boolean
 ---@param blinkFactor number? Blend toward white in `[0, 1]` for the active blink pulse
 local function styleButton(btn, label, channel, enabled, hovered, blinkFactor)
-  local c = channelColor(channel)
+  local c = channelColor(channel, btn.ooooPersonal == true)
   if enabled then
     local factor = blinkFactor or 0
     local r, g, b = layout.blendToWhite(c[1], c[2], c[3], factor)
@@ -181,10 +187,12 @@ local function styleButton(btn, label, channel, enabled, hovered, blinkFactor)
     local borderAlpha = 0.90 + (1.0 - 0.90) * factor
     btn:SetBackdropColor(r, g, b, bgAlpha)
     btn:SetBackdropBorderColor(r, g, b, borderAlpha)
-    label:SetTextColor(1, 1, 1, 1)
+    -- Keep the timer readable at the white peak of the reminder pulse.
+    local ink = factor > 0.45 and 0.10 or 1
+    label:SetTextColor(ink, ink, ink, 1)
   else
-    btn:SetBackdropColor(c[1] * 0.35, c[2] * 0.35, c[3] * 0.35, 0.22)
-    btn:SetBackdropBorderColor(0.35, 0.35, 0.35, 0.45)
+    btn:SetBackdropColor(c[1] * 0.45, c[2] * 0.45, c[3] * 0.45, 0.30)
+    btn:SetBackdropBorderColor(c[1] * 0.65, c[2] * 0.65, c[3] * 0.65, 0.60)
     label:SetTextColor(0.50, 0.50, 0.50, 0.90)
   end
 end
@@ -353,7 +361,7 @@ function panel:EnsureFrame()
   dragBar:SetScript("OnEnter", function(selfBar)
     selfBar:SetBackdropColor(0.34, 0.34, 0.40, 0.98)
     GameTooltip:SetOwner(selfBar, "ANCHOR_TOP")
-    GameTooltip:AddLine("Guild Ads", 1, 0.82, 0)
+    GameTooltip:AddLine("Advertisements", 1, 0.82, 0)
     GameTooltip:AddLine("Drag to move (snaps to screen edges).", 0.85, 0.85, 0.85)
     GameTooltip:Show()
   end)
@@ -403,8 +411,8 @@ function panel:AcquireButton(index)
     if not msg then
       return
     end
-    local c = channelColor(selfBtn.ooooChannel)
-    local title = channelDisplayName(selfBtn.ooooChannel)
+    local c = channelColor(selfBtn.ooooChannel, msg.personal == true)
+    local title = (msg.personal and "Personal - " or "Guild - ") .. channelDisplayName(selfBtn.ooooChannel)
     if not selfBtn:IsEnabled() then
       title = title .. " (unavailable)"
     end
@@ -459,7 +467,7 @@ function panel:UpdateTimers()
     local last = model:LastPosted(entry.id, entry.channel)
     local elapsed = last and (now - last) or nil
     entry.elapsed = elapsed
-    entry.label:SetText(layout.formatElapsed(elapsed))
+    entry.label:SetText(entry.prefix .. layout.formatElapsed(elapsed))
   end
   self:UpdateBlink()
 end
@@ -476,20 +484,52 @@ function panel:UpdateAvailability()
   }
   for _, entry in ipairs(self.activeButtons) do
     local enabled = available[entry.channel] == true
+    -- Color identifies the scope, so a single-channel row also needs a visible channel cue.
+    entry.prefix = channelDisplayName(entry.channel):sub(1, 1) .. " "
     entry.enabled = enabled
     entry.button:SetEnabled(enabled)
     local factor = (entry == self.blinkEntry) and layout.blinkFactor(self.blinkTime) or 0
     styleButton(entry.button, entry.label, entry.channel, enabled, entry.button.ooooHovered == true, factor)
   end
-  self:UpdateBlink()
+  self:UpdateTimers()
+end
+
+---Drop the old bindings before a button can be reused for a different ad under the cursor.
+---Hiding the parent alone leaves its children shown and their old click targets intact.
+function panel:ReleaseButtons()
+  self:StopBlink()
+  for _, entry in ipairs(self.activeButtons) do
+    local btn = entry.button
+    if GameTooltip:IsOwned(btn) then
+      GameTooltip:Hide()
+    end
+    btn.ooooId, btn.ooooChannel, btn.ooooPersonal, btn.ooooHovered = nil, nil, nil, false
+    btn:Hide()
+  end
+  wipe(self.activeButtons)
+end
+
+---A Save and the callbacks for a batch of incoming records can request the same rebuild.
+---Read the final state once on the next frame, even when the panel has no buttons or ticker.
+function panel:ScheduleRefresh()
+  if self.refreshPending then
+    return
+  end
+  self.refreshPending = true
+  C_Timer.After(0, function()
+    if self.refreshPending then
+      self:Refresh()
+    end
+  end)
 end
 
 ---Rebuilds rows, positions the drag bar on the smaller side, updates availability/timers, and shows or hides.
 function panel:Refresh()
+  self.refreshPending = false
   local model = ns.ads.current
   local postable = (ns.guildState:IsInGuild() and self:IsEnabled() and model) and model:Postable() or nil
+  self:ReleaseButtons()
   if not postable or #postable == 0 then
-    self:StopBlink()
     if self.frame then
       self.frame:Hide()
     end
@@ -537,8 +577,6 @@ function panel:Refresh()
   local originX = PADDING + (side == "LEFT" and DRAG_BAR or 0)
   local originY = PADDING + (side == "TOP" and DRAG_BAR or 0)
 
-  self:StopBlink()
-  wipe(self.activeButtons)
   local btnIndex = 0
   for rowIndex, msg in ipairs(postable) do
     local colIndex = 0
@@ -549,6 +587,7 @@ function panel:Refresh()
         local btn, label = self:AcquireButton(btnIndex)
         btn.ooooId = msg.id
         btn.ooooChannel = ch
+        btn.ooooPersonal = msg.personal == true
         btn.ooooHovered = false
         btn:ClearAllPoints()
         local x = originX + (colIndex - 1) * (BUTTON_WIDTH + BUTTON_GAP)
@@ -560,6 +599,7 @@ function panel:Refresh()
           label = label,
           id = msg.id,
           channel = ch,
+          prefix = "",
           enabled = false,
           elapsed = nil,
         }
@@ -567,14 +607,9 @@ function panel:Refresh()
     end
   end
 
-  for i = btnIndex + 1, #self.buttons do
-    self.buttons[i]:Hide()
-  end
-
   self:ApplyPosition()
   frame:Show()
   self:UpdateAvailability()
-  self:UpdateTimers()
   self:StartTicker()
 end
 
@@ -611,10 +646,10 @@ function panel.Start()
 
   ns.sync.RegisterCallback(panel, "OnRecordChanged", function(_event, tableName)
     if tableName == data.TABLE then
+      panel:ScheduleRefresh()
       if ns.ads.current then
         ns.ads.current:PruneLocalTimers()
       end
-      panel:Refresh()
     elseif tableName == data.TRADE_TABLE then
       panel:UpdateTimers()
     end
@@ -644,8 +679,8 @@ function panel.Start()
   panel:Refresh()
 end
 
-ns.slash:Register("ads", "ads - toggle the floating guild advertisement panel", function()
+ns.slash:Register("ads", "ads - toggle the floating advertisement panel", function()
   local nextState = not panel:IsEnabled()
   panel:SetEnabled(nextState)
-  ns.print(nextState and "Floating guild advertisement panel enabled." or "Floating guild advertisement panel hidden.")
+  ns.print(nextState and "Floating advertisement panel enabled." or "Floating advertisement panel hidden.")
 end)

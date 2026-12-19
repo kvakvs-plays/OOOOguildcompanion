@@ -1,11 +1,10 @@
 local addonName, ns = ...
 
--- The tab "Ads" of the addon window, for officers only: a two-column editor for synchronized guild
--- advertisement messages (Ads/AdData.lua, Ads/Ads.lua). Officers can add, edit, toggle channels and
--- active/hidden state, and delete messages.
+-- The tab "Ads" of the addon window: a two-column editor for synchronized guild
+-- advertisements and locally saved personal advertisements (Ads/AdData.lua, Ads/Ads.lua).
 --
 -- A widget is never released inside its own callback: buttons mutate state and schedule a refresh.
--- The editor pane is not rebuilt while the officer is typing in the message box.
+-- The editor pane is not rebuilt while the user is typing in the message box.
 
 ---@class OOOOAdsTabDraft Unsaved editor form state
 ---@field text string
@@ -13,6 +12,7 @@ local addonName, ns = ...
 ---@field general boolean
 ---@field trade boolean
 ---@field active boolean
+---@field personal boolean True for a locally saved personal advertisement
 
 ---@class OOOOAdsTab
 ---@field model OOOOAdsModel|nil The model while the tab is shown
@@ -34,16 +34,15 @@ local AceGUI = LibStub("AceGUI-3.0")
 local data = ns.adData
 
 local TAB_ID = "ads"
-local CROWN = "|TInterface\\GroupFrame\\UI-Group-LeaderIcon:14:14|t "
 local LIST_WIDTH = 300
 local BUTTON_WIDTH = 220
 local PREVIEW_MAX = 48
 local REFRESH_DELAY = 0.3
 local BUSY_DELAY = 2
 
-local ACTIVE_COLOR = "|cff40ff40"
 local HIDDEN_COLOR = "|cff808080"
-local TAG_COLOR = "|cffffd100"
+local GUILD_COLOR = "|cffe0b45c"
+local PERSONAL_COLOR = "|cff87ceeb"
 local MESSAGE_COLOR = "|cffffd100"
 local SELECTION_COLOR = { 0.75, 0.75, 0.75, 0.25 }
 local ROW_HIGHLIGHT = "Interface\\QuestFrame\\UI-QuestTitleHighlight"
@@ -51,6 +50,7 @@ local ROW_HIGHLIGHT = "Interface\\QuestFrame\\UI-QuestTitleHighlight"
 ---@type table<string, string>
 local REFUSALS = {
   ["not an officer"] = "Only an officer can edit guild advertisements.",
+  ["not in guild"] = "Only guild members can manage advertisements.",
   ["not ready"] = "The shared database is not ready.",
   ["empty"] = "Enter message text before saving.",
   ["too long"] = "Message text exceeds " .. data.MAX_TEXT .. " bytes.",
@@ -126,6 +126,7 @@ end
 ---@param text string
 ---@param onClick fun()
 ---@param width number?
+---@return table button
 local function addButton(container, text, onClick, width)
   local button = AceGUI:Create("OOOOButton")
   button:SetText(text)
@@ -139,6 +140,7 @@ local function addButton(container, text, onClick, width)
     tab:ScheduleRefresh(0)
   end)
   container:AddChild(button)
+  return button
 end
 
 ---Formats the channel tags of a message, e.g. "[P/R] [G] [T]".
@@ -158,24 +160,27 @@ local function channelTags(msg)
   if #tags == 0 then
     return "|cff808080(no channel)|r"
   end
-  return TAG_COLOR .. table.concat(tags, " ") .. "|r"
+  return (msg.personal and PERSONAL_COLOR or GUILD_COLOR) .. table.concat(tags, " ") .. "|r"
 end
 
 ---Builds the display string for one row in the message list.
 ---@param msg OOOOAdMessage
 ---@return string
 local function rowText(msg)
-  local status = msg.active and (ACTIVE_COLOR .. "Active|r") or (HIDDEN_COLOR .. "Hidden|r")
+  local color = msg.personal and PERSONAL_COLOR or GUILD_COLOR
+  local scope = msg.personal and "Personal" or "Guild"
+  local status = msg.active and (color .. "Active|r") or (HIDDEN_COLOR .. "Hidden|r")
   local preview = msg.text
   if #preview > PREVIEW_MAX then
     preview = preview:sub(1, PREVIEW_MAX - 3) .. "..."
   end
-  return status .. " " .. channelTags(msg) .. "\n" .. plain(preview)
+  return color .. scope .. "|r " .. status .. " " .. channelTags(msg) .. "\n" .. color .. plain(preview) .. "|r"
 end
 
 ---Populates the draft from an existing message or empty defaults.
 ---@param msg OOOOAdMessage|nil
-function tab:LoadDraft(msg)
+---@param personal boolean? Scope of a new advertisement
+function tab:LoadDraft(msg, personal)
   if msg then
     self.draft = {
       text = msg.text,
@@ -183,6 +188,7 @@ function tab:LoadDraft(msg)
       general = msg.general,
       trade = msg.trade,
       active = msg.active,
+      personal = msg.personal == true,
     }
   else
     self.draft = {
@@ -191,11 +197,12 @@ function tab:LoadDraft(msg)
       general = false,
       trade = false,
       active = true,
+      personal = personal == true,
     }
   end
 end
 
----Tells whether the officer is currently typing in the message box.
+---Tells whether the user is currently typing in the message box.
 ---@return boolean
 function tab:IsTyping()
   local box = self.textBox
@@ -213,17 +220,29 @@ end
 ---Rebuilds the left-hand message list.
 function tab:UpdateList()
   local scroll = self.list
-  local messages = self.model:List(true)
+  local officer = ns.sync:IsOfficer()
+  local messages = self.model:List(true, not officer)
   scroll:ReleaseChildren()
   scroll:PauseLayout()
   self.rows = {}
 
-  addButton(scroll, "+ New message", function()
+  local function startDraft(personal)
     tab.creating = true
-    tab.selected = nil
-    tab.confirmDelete = nil
-    tab.message = nil
-    tab:LoadDraft(nil)
+    tab.selected, tab.confirmDelete, tab.message = nil, nil, nil
+    tab:LoadDraft(nil, personal)
+  end
+  local newButtons = AceGUI:Create("SimpleGroup")
+  newButtons:SetFullWidth(true)
+  newButtons:SetLayout("OOOOLine")
+  scroll:AddChild(newButtons)
+  if officer then
+    local newGuild = addButton(newButtons, "+ New message", function()
+      startDraft(false)
+    end)
+    newGuild:SetUserData("width", 130)
+  end
+  addButton(newButtons, "+ New personal", function()
+    startDraft(true)
   end)
 
   local activeCount = 0
@@ -260,6 +279,10 @@ function tab:OnRowClick(id)
   if not self.list then
     return
   end
+  local msg = self.model:Get(id)
+  if not msg or (not msg.personal and not ns.sync:IsOfficer()) then
+    return
+  end
   local previous = (not self.creating) and self.selected and self.rows[self.selected]
   if previous then
     setSelection(previous, false)
@@ -271,7 +294,7 @@ function tab:OnRowClick(id)
   if self.rows[id] then
     setSelection(self.rows[id], true)
   end
-  self:LoadDraft(self.model:Get(id))
+  self:LoadDraft(msg)
   self:UpdateDetail()
 end
 
@@ -321,7 +344,11 @@ function tab:UpdateDetail()
   end
 
   if not self.creating and not self.selected then
-    addLabel(scroll, "Select a message in the list, or click \"+ New message\" to add one.", true)
+    local hint = ns.sync:IsOfficer()
+      and "Select a message, or add one with \"+ New message\" or \"+ New personal\"."
+      or "Select a personal message, or click \"+ New personal\" to add one."
+    addLabel(scroll, hint, true)
+    addLabel(scroll, "Use /oooo ads to show or hide your posting panel.", true)
     scroll:ResumeLayout()
     scroll:DoLayout()
     return
@@ -332,7 +359,11 @@ function tab:UpdateDetail()
   end
   local draft = self.draft
 
-  addHeading(scroll, self.creating and "New advertisement" or "Edit advertisement")
+  local scope = draft.personal and "personal" or "guild"
+  addHeading(scroll, (self.creating and "New " or "Edit ") .. scope .. " advertisement")
+  addLabel(scroll, draft.personal
+    and (PERSONAL_COLOR .. "Saved only on this account. Click a posting button to send it to chat.|r")
+    or (GUILD_COLOR .. "Shared with guild members.|r"))
 
   local box = AceGUI:Create("MultiLineEditBox")
   box:SetLabel("Message text")
@@ -371,7 +402,8 @@ function tab:UpdateDetail()
   end)
 
   addHeading(scroll, "Visibility")
-  addCheckBox(scroll, "Active (visible to guild members)", draft.active, function(checked)
+  local activeLabel = draft.personal and "Active (visible on your posting panel)" or "Active (visible to guild members)"
+  addCheckBox(scroll, activeLabel, draft.active, function(checked)
     if tab.draft then
       tab.draft.active = checked
     end
@@ -383,12 +415,20 @@ function tab:UpdateDetail()
       return
     end
     if tab.creating then
-      local id, reason = tab.model:Create(tab.draft)
+      local id, reason
+      if tab.draft.personal then
+        id, reason = tab.model:CreatePersonal(tab.draft)
+      else
+        id, reason = tab.model:Create(tab.draft)
+      end
       if id then
         tab.creating = false
         tab.selected = id
         tab.confirmDelete = nil
         tab.message = "Saved new advertisement."
+        if not ns.adsPanel:IsEnabled() then
+          tab.message = tab.message .. " Use /oooo ads to show the posting panel."
+        end
         tab:LoadDraft(tab.model:Get(id))
       else
         tab.message = refusalText(reason)
@@ -396,6 +436,8 @@ function tab:UpdateDetail()
     else
       local ok, reason = tab.model:Update(tab.selected, tab.draft)
       if ok then
+        -- Saving an already hidden ad can be a no-op, which fires no sync callback.
+        ns.adsPanel:ScheduleRefresh()
         tab.confirmDelete = nil
         tab.message = "Saved changes."
         tab:LoadDraft(tab.model:Get(tab.selected))
@@ -444,9 +486,17 @@ function tab:Refresh()
   if not self.list then
     return
   end
-  if not ns.sync:IsOfficer() then
-    ns.mainWindow:RefreshTabs()
+  if not ns.guildState:IsInGuild() then
+    ns.mainWindow:Open()
     return
+  end
+  -- Losing officer rank must discard an open guild draft before the editor is rebuilt.
+  if not ns.sync:IsOfficer() then
+    local selected = self.selected and self.model:Get(self.selected)
+    if (self.creating and self.draft and not self.draft.personal) or (selected and not selected.personal) then
+      self.selected, self.draft, self.confirmDelete = nil, nil, nil
+      self.creating = false
+    end
   end
   if self.selected and not self.model:Get(self.selected) then
     self.selected = nil
@@ -456,7 +506,7 @@ function tab:Refresh()
     self.confirmDelete = nil
   end
   self:UpdateList()
-  if self:IsTyping() then
+  if self.draft and self:IsTyping() then
     self:ScheduleRefresh(BUSY_DELAY)
   else
     if not self.creating and self.selected and not self.draft then
@@ -483,8 +533,8 @@ end
 function tab:Build(container)
   self.token = self.token + 1
   local model = ns.ads.current
-  if not model or not ns.sync:IsOfficer() then
-    addLabel(container, model and "This tab is for officers." or "The shared database is not ready.", true)
+  if not model or not ns.guildState:IsInGuild() then
+    addLabel(container, model and "This tab is for guild members." or "The shared database is not ready.", true)
     return
   end
   self.model = model
@@ -531,6 +581,9 @@ function tab:Build(container)
   ns.guildState.RegisterCallback(tab, "OnRosterChanged", function()
     tab:ScheduleRefresh()
   end)
+  ns.guildState.RegisterCallback(tab, "OnGuildStateChanged", function()
+    tab:ScheduleRefresh(0)
+  end)
   self:Refresh()
 end
 
@@ -540,6 +593,7 @@ function tab:Close()
   if self.list then
     ns.sync.UnregisterCallback(tab, "OnRecordChanged")
     ns.guildState.UnregisterCallback(tab, "OnRosterChanged")
+    ns.guildState.UnregisterCallback(tab, "OnGuildStateChanged")
   end
   self.list, self.detail, self.model = nil, nil, nil
   self.rows, self.textBox, self.counterLabel = {}, nil, nil
@@ -547,7 +601,7 @@ end
 
 ns.mainWindow:RegisterTab({
   id = TAB_ID,
-  title = CROWN .. "Ads",
+  title = "Ads",
   order = 95,
   Build = function(container)
     tab:Build(container)
@@ -556,6 +610,6 @@ ns.mainWindow:RegisterTab({
     tab:Close()
   end,
   IsVisible = function()
-    return ns.sync:IsOfficer()
+    return ns.guildState:IsInGuild()
   end,
 })

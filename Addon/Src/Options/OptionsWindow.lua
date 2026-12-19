@@ -221,7 +221,7 @@ local function buildGeneralTab()
         order = 31,
         width = "full",
         name = "Show floating advertisement panel",
-        desc = "Shows a compact floating panel with one-click buttons to post active guild advertisements. "
+        desc = "Shows one-click posting buttons for personal ads in sky blue and guild ads in gold. "
           .. "On by default for officers, off by default for members. Also toggled with /oooo ads.",
         get = function()
           return ns.adsPanel:IsEnabled()

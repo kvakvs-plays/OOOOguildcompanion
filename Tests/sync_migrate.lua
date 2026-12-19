@@ -19,7 +19,7 @@ local function copy(value)
   return result
 end
 
-T.eq(database.SCHEMA_VERSION, 5, "the layout version is 5")
+T.eq(database.SCHEMA_VERSION, 6, "the layout version is 6")
 
 -- A version 1 database with emoji settings
 do
@@ -31,9 +31,9 @@ do
   T.eq(database.migrate(db, random), true, "a version 1 database is usable")
   T.eq(db.profile, before.profile, "the emoji settings are unchanged")
   T.eq(db.global.probeResults, before.global.probeResults, "other global data is unchanged")
-  T.eq(db.global.schemaVersion, 5, "the layout version is raised to 5")
+  T.eq(db.global.schemaVersion, 6, "the layout version is raised to 6")
   T.eq(db.global.gamble, { noticed = {} }, "the gambling state exists and is empty")
-  T.eq(db.global.ads, { posted = {} }, "the ads state exists and is empty")
+  T.eq(db.global.ads, { posted = {}, personal = {}, nextPersonalId = 1 }, "the ads state exists and is empty")
   T.eq(db.global.sync.tables, {}, "the sync structure exists and has no tables")
   T.eq(db.global.mentions, { lines = {} }, "the mention list exists and is empty")
   local origin = db.global.sync.origin
@@ -50,7 +50,7 @@ end
 do
   local db = { profile = {}, global = {} }
   T.eq(database.migrate(db, random), true, "a database without a version is usable")
-  T.eq(db.global.schemaVersion, 5, "it gets the current layout version")
+  T.eq(db.global.schemaVersion, 6, "it gets the current layout version")
   T.ok(db.global.sync.origin, "it gets an origin")
 end
 
@@ -62,14 +62,14 @@ do
   T.eq(database.migrate(db, random), true, "a version 2 database is usable")
   T.eq(db.global.sync, before.global.sync, "the sync data of a version 2 database is unchanged")
   T.ok(db.global.sync.tables == tables, "the stored tables are the same object")
-  T.eq({ db.global.schemaVersion, db.global.mentions }, { 5, { lines = {} } }, "it gets the mention list of version 3")
+  T.eq({ db.global.schemaVersion, db.global.mentions }, { 6, { lines = {} } }, "it gets the mention list of version 3")
 
-  -- A version 5 database keeps its mention list
+  -- A version 6 database keeps its mention list
   local lines = { ["some id"] = true }
   db.global.mentions = { lines = lines, lastOnline = 1700000000 }
   before = copy(db)
-  T.eq(database.migrate(db, random), true, "a version 5 database is usable")
-  T.eq(db, before, "a version 5 database is unchanged")
+  T.eq(database.migrate(db, random), true, "a version 6 database is usable")
+  T.eq(db, before, "a version 6 database is unchanged")
   T.ok(db.global.mentions.lines == lines, "the stored mention list is the same object")
 end
 
@@ -80,10 +80,10 @@ do
   local before = copy(db)
   T.eq(database.migrate(db, random), true, "a version 3 database is usable")
   T.eq(db.global.gamble, { noticed = {} }, "it gets the gambling state")
-  T.eq(db.global.ads, { posted = {} }, "it gets the ads state")
+  T.eq(db.global.ads, { posted = {}, personal = {}, nextPersonalId = 1 }, "it gets the ads state")
   db.global.gamble = nil
   db.global.ads = nil
-  before.global.schemaVersion = 5
+  before.global.schemaVersion = 6
   T.eq(db, before, "nothing else changed except the version")
 end
 
@@ -93,11 +93,34 @@ do
   local db = { profile = {}, global = { schemaVersion = 4, sync = { origin = "aB3$", tables = {} },
     ads = { posted = posted, other = 1 } } }
   database.migrate(db, random)
-  T.eq(db.global.schemaVersion, 5, "a version 4 database is raised to 5")
+  T.eq(db.global.schemaVersion, 6, "a version 4 database is raised to 6")
   T.ok(db.global.ads.posted == posted and db.global.ads.other == 1, "an existing ads state is kept")
   db = { profile = {}, global = { schemaVersion = 4, sync = { origin = "aB3$", tables = {} }, ads = { other = 1 } } }
   database.migrate(db, random)
-  T.eq(db.global.ads, { other = 1, posted = {} }, "a missing posted map is added")
+  T.eq(db.global.ads, { other = 1, posted = {}, personal = {}, nextPersonalId = 1 }, "a missing posted map is added")
+end
+
+-- A version 5 database adds personal ads without replacing its post timers or other data.
+do
+  local posted = { ["some id"] = { general = 1700000000, trade = 1700000020 } }
+  local db = { profile = {}, global = { schemaVersion = 5, sync = { origin = "aB3$", tables = {} },
+    ads = { posted = posted, other = 1 } } }
+  T.eq(database.migrate(db, random), true, "a version 5 database is usable")
+  T.eq(db.global.schemaVersion, 6, "a version 5 database is raised to 6")
+  T.eq(db.global.ads, { posted = posted, other = 1, personal = {}, nextPersonalId = 1 },
+    "personal ads start empty with the first id available")
+  T.ok(db.global.ads.posted == posted, "the existing post timers stay the same object")
+
+  local personal = { ["personal-ad:0000000004"] = { t = "Personal ad", pr = true, g = false, tr = false, a = false } }
+  db.global.schemaVersion = 5
+  db.global.ads.personal = personal
+  db.global.ads.nextPersonalId = 5
+  T.eq(database.migrate(db, random), true, "existing personal ads can be migrated")
+  T.ok(db.global.ads.personal == personal, "existing personal ads stay the same object")
+  T.eq(db.global.ads.nextPersonalId, 5, "an existing personal id counter is preserved")
+  local before = copy(db)
+  T.eq(database.migrate(db, random), true, "the personal ads migration can run again")
+  T.eq(db, before, "a second run keeps personal ads and timers unchanged")
 end
 
 -- A gambling state that exists is kept; a missing list of notices is added
@@ -130,7 +153,7 @@ do
 end
 
 -- A database of a newer addon version is left alone
-for name, version in pairs({ ["a greater version"] = 6, ["a version that is not a number"] = "5" }) do
+for name, version in pairs({ ["a greater version"] = 7, ["a version that is not a number"] = "5" }) do
   local db = { profile = { emoji = { disabled = {} } }, global = { schemaVersion = version, future = { 1, 2 } } }
   local before = copy(db)
   T.eq(database.migrate(db, random), false, name .. " is not usable")

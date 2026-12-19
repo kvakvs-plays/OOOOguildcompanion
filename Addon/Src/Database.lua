@@ -17,7 +17,18 @@ local database = {}
 ns.database = database
 
 ---Version of the saved variables layout. Raise it together with a new entry in `steps`.
-database.SCHEMA_VERSION = 5
+database.SCHEMA_VERSION = 6
+
+---Keep existing guild ad timers even when upgrading an incomplete layout.
+---@param db OOOODatabase
+local function ensureAdTimers(db)
+  if type(db.global.ads) ~= "table" then
+    db.global.ads = {}
+  end
+  if type(db.global.ads.posted) ~= "table" then
+    db.global.ads.posted = {}
+  end
+end
 
 ---Migration steps: `steps[n]` brings layout n - 1 to layout n. A step adds what is missing and leaves
 ---the rest of the user's data alone.
@@ -53,12 +64,15 @@ local steps = {
     end
   end,
   -- Version 5 adds local post timestamps for guild advertisements (Ads/Ads.lua)
-  [5] = function(db)
-    if type(db.global.ads) ~= "table" then
-      db.global.ads = { posted = {} }
+  [5] = ensureAdTimers,
+  -- Version 6 adds account-wide personal advertisements alongside the existing local post timestamps.
+  [6] = function(db)
+    ensureAdTimers(db)
+    if type(db.global.ads.personal) ~= "table" then
+      db.global.ads.personal = {}
     end
-    if type(db.global.ads.posted) ~= "table" then
-      db.global.ads.posted = {}
+    if db.global.ads.nextPersonalId == nil then
+      db.global.ads.nextPersonalId = 1
     end
   end,
 }
